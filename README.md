@@ -10,15 +10,15 @@ Proyecto desarrollado para el **Hackathon 30x × Belo (Banca Agéntica)**.
 
 ## Capturas de la aplicación
 
-### Modo Simple (Modo Claro y Modo Oscuro)
-| Modo Claro — Vista principal | Modo Oscuro — Bloqueo automático por regla |
+### Modo Simple + Voz estilo WhatsApp (Claro y Oscuro)
+| Modo Claro — Bóveda Belo y Push-to-Talk | Modo Oscuro — Propuesta por voz y respuesta |
 |---|---|
-| ![Modo Simple Claro](screenshots/v2-simple-light.png) | ![Modo Simple Oscuro](screenshots/v2-simple-dark.png) |
+| ![Modo Simple Claro](screenshots/v3-voice-simple-light.png) | ![Modo Simple Oscuro](screenshots/v3-voice-simple-dark.png) |
 
-### Confirmación Humana y Apartado Pro
-| Modal de aprobación Belo (Enlace + OTP 6 dígitos) | Apartado Pro (Rieles, Inspector MCP y Auditoría) |
-|---|---|
-| ![Aprobación en Belo](screenshots/v2-approval-light.png) | ![Apartado Pro Oscuro](screenshots/v2-pro-dark.png) |
+### Comandos de Voz, Confirmación Humana y Apartado Pro
+| Panel de comandos de voz (BuildSol) | Modal de aprobación Belo (Enlace + OTP) | Apartado Pro (MCP y Auditoría) |
+|---|---|---|
+| ![Comandos de voz](screenshots/v3-voice-help-light.png) | ![Aprobación en Belo](screenshots/v2-approval-light.png) | ![Apartado Pro Oscuro](screenshots/v3-voice-pro-dark.png) |
 
 ---
 
@@ -32,24 +32,32 @@ Proyecto desarrollado para el **Hackathon 30x × Belo (Banca Agéntica)**.
    - Toda operación pasa por dos pasos explícitos: (1) validación determinística + cotización en Belo (vigencia 15 min) y (2) confirmación mediante el enlace oficial `https://*.belo.app/*` y código OTP por correo.
 3. **Transparencia en lenguaje cotidiano:**
    - Cada propuesta, ejecución o freno automático se explica en español simple: qué sale, qué llega, tipo de cambio, comisión exacta y qué regla se aplicó.
-4. **Doble proveedor (`Modo Demo` + `Belo MCP Real`):**
-   - **Modo Demo (Simulado):** imita saldos (`ARS`, `USDC`, `BRL`), alcancías con rendimiento (`4.8%` anual), cotizaciones, expiración de 15 min y código OTP (`482910`) sin depender de cuentas reales de usuario ni de la red del evento.
-   - **Belo MCP Real:** cliente OAuth 2.1 + Registro Dinámico de Cliente (DCR) + PKCE (`S256`) contra `https://b2b.belo.app/mcp` y `https://bifrost.belo.app`, con listener loopback local (`127.0.0.1:43821`) y backoff ante respuestas HTTP `429`.
+4. **Control integral por voz estilo WhatsApp (BuildSol LatAm AI):**
+   - Mantén presionado el botón de micrófono abajo a la derecha (o **`Ctrl + Espacio`**) y suelta para enviar; desliza a la izquierda o presiona `Esc` para cancelar antes de enviar.
+   - Opera toda la app por voz en español latinoamericano (`sol-transcribe-v1` STT + respuesta hablada `es-AR` TTS): consultar saldos/alcancías y cotizaciones reales en vivo (*"¿A cuánto está el dólar en Belo?"*), ajustar topes, activar/desactivar Pix, congelar o reactivar el agente, alternar Modo Simple / Apartado Pro, cambiar tema Claro / Oscuro, simular cobro de sueldo y preparar operaciones financieras.
+   - **Frontera bancaria intacta:** los comandos de voz **nunca** pueden mover plata ni desactivar el código OTP de 6 dígitos; decir *"aprobar"* únicamente abre el modal de confirmación manual en Belo.
+5. **Doble proveedor aislado (`Modo Demo` + `Belo MCP Real`) y cotizaciones en vivo con `$0`:**
+   - **Modo Demo (Simulado):** imita saldos (`ARS`, `USDC`, `BRL`), alcancías con rendimiento (`4.8%` anual), cotizaciones, expiración de 15 min y código OTP (`482910`) en un estado independiente sin mezclar datos reales.
+   - **Belo MCP Real:** cliente OAuth 2.1 + Registro Dinámico de Cliente (DCR) + PKCE (`S256`) contra `https://b2b.belo.app/mcp` y `https://bifrost.belo.app`, con listener loopback local (`127.0.0.1:43821`), sincronización Streamable HTTP (`initialize` → `tools/list` → `tools/call` de lectura) sobre un estado aislado que refleja tu saldo real (incluso `USD 0,00`), persistencia local de sesión (`belo_mcp_session.json` con permisos `0o600` y refresh automático ante `401`) y controles **Sincronizar** y **Desconectar**.
+   - **Cotizaciones reales en vivo (`$0` requerido):** consulta `https://api.belo.app/public/price` (`USDC/ARS`, `BRL/ARS`, `BTC/USDC`, `ETH/USDC`) desde la tarjeta **Cotizaciones de Belo** o por voz, registrando latencia real `200 OK` en **Apartado Pro** sin necesitar cuenta fondeada.
 
 ---
 
-## Arquitectura y Seguridad (Defensa en Profundidad)
+## Arquitectura y Seguridad (Defensa en Profundidad — Desktop y Móvil)
 
 ```text
-React 19 + Tailwind v4 + shadcn/ui (WebView2 / Navegador)
+React 19 + Tailwind v4 + shadcn/ui (WebView2 / Android / iOS / Navegador)
         │  Comandos IPC tipados y acotados (bridge.ts)
         ▼
-Núcleo Rust en Tauri v2 (src-tauri/src/)
-  ├── agent.rs     ── Intérprete en español cotidiano (UTF-8 seguro) + explicador
+Núcleo Rust en Tauri v2 (crate staticlib + cdylib + rlib en src-tauri/src/)
+  ├── agent.rs     ── Intérprete en español hablado/escrito (UTF-8 seguro) + explicador
+  ├── voice.rs     ── Proxy seguro BuildSol STT/TTS (.env local) + router de comandos de voz
   ├── policy.rs    ── Guardián determinístico de 11 reglas + aritmética rust_decimal
-  ├── belo_mcp.rs  ── BeloSimulatedStore + BeloMcpLiveClient (OAuth PKCE / MCP HTTP)
-  └── lib.rs       ── Estado compartido seguro + validador estricto *.belo.app
+  ├── belo_mcp.rs  ── BeloSimulatedStore + BeloMcpLiveClient (OAuth PKCE / deep link móvil)
+  └── lib.rs       ── #[cfg_attr(mobile, tauri::mobile_entry_point)] + validador *.belo.app
 ```
+
+> **Listo para móvil (Android e iOS):** El mismo núcleo Rust (`cdylib` / `staticlib`) y la UI adaptada con `safe-area-inset` están preparados para **Tauri v2 Mobile** (`minSdkVersion: 24`, iOS `15.0`, OAuth deep link `belocopilot://oauth/callback`) o para embeberse dentro de la app nativa de Belo mediante **UniFFI**. Ver guía completa en [MOBILE.md](MOBILE.md).
 
 ### Prácticas de seguridad implementadas en Rust
 - **Aritmética decimal exacta y segura:** `rust_decimal::Decimal` con `checked_add`, `checked_sub`, `checked_mul` y `checked_div` (cero flotantes `f64`, cero *panic* por desbordamiento).
@@ -65,9 +73,10 @@ Núcleo Rust en Tauri v2 (src-tauri/src/)
 - **Node.js** `>= 20.18` y **npm**
 - Para correr la app nativa de Windows (**Tauri v2**): **Rust** (`rustc` / `cargo`) y **Visual Studio 2022 Build Tools (Desktop development with C++)**
 
-### 1. Instalar dependencias
+### 1. Instalar dependencias y configurar voz (opcional)
 ```bash
 npm install
+copy .env.example .env   # Opcional: agrega SOL_API_KEY de buildsol.ai en .env (nunca se sube a Git)
 ```
 
 ### 2. Ejecutar la aplicación nativa de Windows (Tauri v2 + núcleo Rust)
@@ -82,7 +91,7 @@ npm run dev
 
 ### 4. Pruebas y auditoría estática
 ```bash
-# 13 pruebas unitarias de reglas, precisión decimal, redacción de secretos, UTF-8 y allowlist URL
+# 36 pruebas unitarias de reglas, precisión decimal, flujo Mover plata, rutinas programadas, aislamiento Belo MCP Real / Demo, parsing SSE/balances y api.belo.app/public/price, persistencia de sesión, voz sin bypass y consultas FX, OAuth loopback/CSRF, UTF-8 y allowlist URL
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # Linter estricto sin warnings
@@ -96,6 +105,7 @@ npm run build
 
 ## Cómo conectar tu cuenta real de Belo (Hackathon)
 1. Asegúrate de tener cuenta verificada en Belo y tu mail habilitado para el hackathon.
-2. En la app nativa de escritorio (`npm run tauri dev`), haz clic en **Modo Demo → Cambiar** (o **Conexión Belo MCP** en **Apartado Pro**).
+2. En la app nativa de escritorio (`npm run tauri dev`) o Android (`releases/belo-copilot-arm64.apk`, `16.86 MB` / `17676570 bytes`), haz clic en **Modo Demo → Cambiar** (o **Conexión Belo MCP** en **Apartado Pro**).
 3. Selecciona **Belo MCP Real**, marca si deseas habilitar permisos de operación además de consulta, y pulsa **Preparar conexión OAuth con Belo**.
-4. Haz clic en **Abrir login Belo** para iniciar sesión en `bifrost.belo.app`; el callback local (`127.0.0.1:43821`) completará el intercambio PKCE automáticamente.
+4. Haz clic en **Abrir login Belo** para iniciar sesión en `bifrost.belo.app`; el callback local (`127.0.0.1:43821`) completará el intercambio PKCE y sincronizará tus saldos reales + cotizaciones en vivo automáticamente.
+5. Tu sesión queda guardada de forma segura (`belo_mcp_session.json` dentro de `app_data_dir`) para próximos reinicios; puedes actualizar saldos con **Sincronizar**, consultar tasas reales con `$0` desde **Cotizaciones de Belo** / voz, o cerrar la sesión con **Desconectar**.

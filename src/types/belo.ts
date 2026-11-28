@@ -81,6 +81,15 @@ export interface RuleUpdateRequest {
   allowedCurrencies?: Currency[];
 }
 
+export interface StructuredActionRequest {
+  kind: OperationKind;
+  sourceCurrency: Currency;
+  targetCurrency: Currency;
+  amount: string;
+  recipientLabel: string;
+  piggyBankId?: string | null;
+}
+
 export interface ActionIntent {
   idempotencyKey: string;
   kind: OperationKind;
@@ -153,13 +162,72 @@ export interface AuditEntry {
   approvalMethod: string;
 }
 
+export type RoutineFrequency = "daily" | "weekdays" | "weekly";
+
+export interface ScheduledRoutine {
+  id: string;
+  label: string;
+  kind: OperationKind;
+  sourceCurrency: Currency;
+  targetCurrency: Currency;
+  amount: string;
+  recipientLabel: string;
+  piggyBankId?: string | null;
+  frequency: RoutineFrequency;
+  timeHhmm: string;
+  enabled: boolean;
+  requirePushConfirmation: boolean;
+  lastTriggeredDate?: string | null;
+  skippedDate?: string | null;
+  nextRunLabel: string;
+}
+
+export interface CreateRoutineRequest {
+  label: string;
+  kind: OperationKind;
+  sourceCurrency: Currency;
+  targetCurrency: Currency;
+  amount: string;
+  recipientLabel: string;
+  piggyBankId?: string | null;
+  frequency: RoutineFrequency;
+  timeHhmm: string;
+}
+
+export interface RoutineTriggerResult {
+  routineId: string;
+  notificationTitle: string;
+  notificationBody: string;
+  blocked: boolean;
+  snapshot: DashboardSnapshot;
+}
+
 export interface OAuthStatus {
   mcpUrl: string;
   connected: boolean;
   clientIdRegistered: boolean;
+  pendingExchange: boolean;
   grantedScopes: string[];
   authorizationUrl?: string | null;
+  lastSyncedAt?: string | null;
+  discoveredTools: string[];
   note: string;
+}
+
+export interface MarketRateItem {
+  pairCode: string;
+  label: string;
+  quoteCurrency: string;
+  bid: string;
+  ask: string;
+  spreadPercent: string;
+}
+
+export interface LiveMarketRates {
+  fetchedAt: string;
+  sourceLabel: string;
+  isLive: boolean;
+  rates: MarketRateItem[];
 }
 
 export interface DashboardSnapshot {
@@ -170,7 +238,48 @@ export interface DashboardSnapshot {
   contacts: Contact[];
   rules: RuleSet;
   activeProposal?: ActionProposal | null;
+  routines: ScheduledRoutine[];
   auditLog: AuditEntry[];
   mcpTraces: McpTraceEntry[];
   oauthStatus: OAuthStatus;
+  liveRates?: LiveMarketRates | null;
+}
+
+export interface VoiceStatus {
+  configured: boolean;
+  provider: string;
+  sttModel: string;
+  ttsEnabled: boolean;
+  holdShortcut: string;
+}
+
+export interface VoiceTranscriptionResult {
+  transcript: string;
+  language: string;
+  model: string;
+  latencyMs: number;
+}
+
+export interface VoiceSpeechResult {
+  audioBase64: string;
+  mimeType: string;
+  latencyMs: number;
+}
+
+export type VoiceUiEffect =
+  | { type: "none" }
+  | { type: "setViewMode"; mode: "simple" | "pro" }
+  | { type: "setTheme"; dark: boolean }
+  | { type: "toggleTheme" }
+  | { type: "openConnectDialog" }
+  | { type: "openApprovalDialog" }
+  | { type: "closeDialogs" }
+  | { type: "highlightProposal" };
+
+export interface VoiceExecutionResult {
+  transcript: string;
+  category: string;
+  replyText: string;
+  uiEffect: VoiceUiEffect;
+  snapshot: DashboardSnapshot;
 }

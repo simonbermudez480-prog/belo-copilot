@@ -26,3 +26,15 @@
 - [x] Suite completa de pruebas Rust (`cargo test`: 13/13) y auditoría estática (`cargo clippy -- -D warnings`: 0 warnings).
 - [x] Compilación nativa Windows (`cargo build` -> `belo_copilot.exe`) y flujo OAuth 2.1 real (`b2b.belo.app` → `bifrost.belo.app` + callback loopback `43821` + opener allowlist `*.belo.app`).
 - [x] Documentación pública (`README.md`), guía de conexión MCP de Belo, guion de demo/pitch (`PITCH.md`) y repositorio Git local listo.
+
+## Phase 5: Control Integral por Voz BuildSol (Push-to-Talk estilo WhatsApp)
+- [x] Proxy Rust seguro para BuildSol (`POST /v1/audio/transcriptions` con `sol-transcribe-v1` + `POST /v1/text-to-speech` `es-AR`), leyendo `SOL_API_KEY` exclusivamente desde `.env` local (ignorado por Git) con redacción `[REDACTED]` en `Debug` y CSP `media-src 'self' blob: data:;`.
+- [x] Normalizador de español hablado en `agent.rs` (ej. *"ochenta mil"*, *"veinte por ciento"*, *"arroba Sofía"*) y router determinístico `voice.rs` cubriendo navegación, tema, congelamiento, ajuste de topes/rieles, consultas y propuestas — garantizando sin bypass que la voz jamás auto-aprueba movimientos ni desactiva el OTP.
+- [x] Componente `VoiceCommandDock.tsx` con Push-to-Talk tipo WhatsApp (mantener clic/táctil o `Ctrl + Espacio`, deslizamiento lateral / `Esc` para cancelar, medidor de audio en vivo y panel de ayuda).
+- [x] Verificación completa (`20/20` tests Rust, `0` warnings en `clippy`, `npm run build`, `cargo build` y auditoría visual Light/Dark/Mobile `v3-*`).
+
+## Phase 6: Preparación Móvil Nativa (Tauri v2 Android/iOS + UniFFI)
+- [x] Entry point móvil `#[cfg_attr(mobile, tauri::mobile_entry_point)]`, metadatos Android (`minSdkVersion: 24`) / iOS (`15.0`) en `tauri.conf.json` y scripts `tauri:android:*` / `tauri:ios:*` en `package.json`.
+- [x] OAuth 2.1 PKCE multiplataforma en `belo_mcp.rs` y `lib.rs` (`belocopilot://oauth/callback` + `parse_oauth_callback_url` + `complete_belo_oauth_callback` off-lock).
+- [x] `viewport-fit=cover`, `theme-color`, `overscroll-behavior-y: none` y `env(safe-area-inset-*)` en `SidebarRail.tsx` y `VoiceCommandDock.tsx`.
+- [x] Guía `MOBILE.md` con ruta de compilación `.apk` (Tauri v2 Mobile) y arquitectura de producción con **UniFFI** + `22/22` tests Rust en verde.

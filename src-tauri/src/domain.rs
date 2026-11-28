@@ -216,6 +216,17 @@ pub struct RuleUpdateRequest {
     pub allowed_currencies: Option<Vec<Currency>>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StructuredActionRequest {
+    pub kind: OperationKind,
+    pub source_currency: Currency,
+    pub target_currency: Currency,
+    pub amount: String,
+    pub recipient_label: String,
+    pub piggy_bank_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OperationKind {
@@ -336,15 +347,104 @@ pub struct AuditEntry {
     pub approval_method: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoutineFrequency {
+    Daily,
+    Weekdays,
+    Weekly,
+}
+
+impl RoutineFrequency {
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            RoutineFrequency::Daily => "Todos los días",
+            RoutineFrequency::Weekdays => "Lun–Vie",
+            RoutineFrequency::Weekly => "Semanal",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledRoutine {
+    pub id: String,
+    pub label: String,
+    pub kind: OperationKind,
+    pub source_currency: Currency,
+    pub target_currency: Currency,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub amount: Decimal,
+    pub recipient_label: String,
+    pub piggy_bank_id: Option<String>,
+    pub frequency: RoutineFrequency,
+    pub time_hhmm: String,
+    pub enabled: bool,
+    pub require_push_confirmation: bool,
+    pub last_triggered_date: Option<String>,
+    pub skipped_date: Option<String>,
+    pub next_run_label: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateRoutineRequest {
+    pub label: String,
+    pub kind: OperationKind,
+    pub source_currency: Currency,
+    pub target_currency: Currency,
+    pub amount: String,
+    pub recipient_label: String,
+    pub piggy_bank_id: Option<String>,
+    pub frequency: RoutineFrequency,
+    pub time_hhmm: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineTriggerResult {
+    pub routine_id: String,
+    pub notification_title: String,
+    pub notification_body: String,
+    pub blocked: bool,
+    pub snapshot: DashboardSnapshot,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OAuthStatus {
     pub mcp_url: String,
     pub connected: bool,
     pub client_id_registered: bool,
+    pub pending_exchange: bool,
     pub granted_scopes: Vec<String>,
     pub authorization_url: Option<String>,
+    pub last_synced_at: Option<String>,
+    pub discovered_tools: Vec<String>,
     pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketRateItem {
+    pub pair_code: String,
+    pub label: String,
+    pub quote_currency: String,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub bid: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub ask: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub spread_percent: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveMarketRates {
+    pub fetched_at: DateTime<Utc>,
+    pub source_label: String,
+    pub is_live: bool,
+    pub rates: Vec<MarketRateItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -357,7 +457,9 @@ pub struct DashboardSnapshot {
     pub contacts: Vec<Contact>,
     pub rules: RuleSet,
     pub active_proposal: Option<ActionProposal>,
+    pub routines: Vec<ScheduledRoutine>,
     pub audit_log: Vec<AuditEntry>,
     pub mcp_traces: Vec<McpTraceEntry>,
     pub oauth_status: OAuthStatus,
+    pub live_rates: Option<LiveMarketRates>,
 }

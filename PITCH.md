@@ -3,39 +3,35 @@
 ## 1. Mapa con los Criterios de Evaluación
 | Criterio | Peso | Qué demostramos en vivo |
 |---|---:|---|
-| **Impacto en el reto** | 30% | Resuelve el miedo de entrar al mundo cripto ("cabina de avión") con **Modo Simple** en español cotidiano, **reglas claras**, **aprobación por código Belo** y **explicación transparente** de cada movimiento. |
-| **Innovación** | 20% | Separación estricta entre intención en lenguaje natural y un **Guardián determinístico en Rust (`rust_decimal`)** + divulgación progresiva (**Modo Simple** vs. **Apartado Pro**) + onboarding *"Migrar a Belo sin miedo"*. |
-| **Viabilidad técnica** | 20% | App nativa **Tauri v2 + Rust** funcionando de punta a punta con `13/13` tests unitarios en verde, `0` warnings en `clippy`, `Modo Demo` offline determinístico y flujo OAuth 2.1 DCR+PKCE real conectado a `b2b.belo.app` / `bifrost.belo.app`. |
-| **Viabilidad de implementación** | 20% | Arquitectura segura lista para producto: cero flotantes, idempotencia, tokens redactados en backend nativo, capacidades *deny-by-default* y backoff automático ante HTTP `429`. |
-| **Presentación** | 10% | Historia directa en 2 minutos con identidad visual Belo limpia en modo claro y oscuro. |
+| **Impacto en el reto** | 30% | Resuelve el miedo de entrar al mundo cripto ("cabina de avión") con **Modo Simple** en español cotidiano, **reglas claras**, **aprobación por código Belo**, **rutinas programadas** y **explicación transparente** de cada movimiento. |
+| **Innovación** | 20% | Separación estricta entre intención natural y un **Guardián determinístico en Rust (`rust_decimal`)** + divulgación progresiva (**Modo Simple** vs. **Apartado Pro**) + **Rutinas con notificación push Android** e idempotencia diaria + **cotizaciones reales con `$0`**. |
+| **Viabilidad técnica** | 20% | App nativa **Tauri v2 + Rust** en PC y **APK Android ARM64 firmado (`16.86 MB`)** con `36/36` pruebas unitarias en verde, `0` warnings en `clippy`, voz Push-to-Talk vía **BuildSol**, sesión OAuth 2.1 DCR+PKCE persistente (`b2b.belo.app/mcp`) y tasas reales en vivo (`api.belo.app/public/price`). |
+| **Viabilidad de implementación** | 20% | Arquitectura lista para producción bancaria: el mismo crate Rust (`cdylib`/`staticlib`) compila para Windows, Android e iOS o se incrusta vía **UniFFI** en la app oficial de Belo, con cero flotantes, idempotencia, persistencia `0o600` y secretos redactados. |
+| **Presentación** | 10% | Demo transparente en **2 actos** (120 segundos) probando integración real con `$0` en Belo + flujo operativo completo en Modo Demo. |
 
 ---
 
-## 2. Guion Cronometrado (Demo de Punta a Punta — 120 segundos)
+## 2. Guion Cronometrado en 2 Actos (Demo de Punta a Punta — 120 segundos)
 
-### 0:00 – 0:20 · El problema y la tesis
-> "En Latinoamérica la gente quiere proteger su plata y moverse entre pesos, dólares y reales, pero abrir muchas apps cripto se siente como entrar en la cabina de un avión. Construimos **belo Copilot**: una capa de banca agéntica con estética Belo que convierte al agente en un copiloto simple para cualquier persona, dejando las opciones técnicas aparte en un **Apartado Pro**."
+### 0:00 – 0:15 · El problema y la tesis
+> "En Latinoamérica la gente quiere proteger su plata y moverse entre pesos, dólares y reales, pero abrir muchas apps cripto se siente como entrar en la cabina de un avión. Construimos **belo Copilot**: un copiloto financiero con estética Belo que ejecuta reglas determinísticas en Rust, deja lo técnico en un **Apartado Pro**, y funciona nativamente en escritorio y Android."
 
-### 0:20 – 0:50 · Operación completa de punta a punta (Regla + Aprobación + Explicación)
-1. Mostrar la bóveda principal con **Patrimonio total disponible** y los saldos cotidianos (`Pesos argentinos`, `Dólares digitales`, `Reales para Pix`, `Alcancías`).
-2. Hacer clic en **"Pasar $80.000 pesos a dólares"** y pulsar **Analizar** *(o clic directo)*.
-3. Mostrar el recibo propuesto: muestra cuánto sale, cuánto entra, la comisión exacta (`0,35%`) y las **11 verificaciones en Rust**.
-4. Pulsar **"Revisar y aprobar en Belo"** → mostrar la cuenta regresiva de 15 minutos, el enlace oficial `https://app.belo.app/approve/...`, ingresar el código `482910` (clic en *Usar código demo*) y confirmar.
-5. Señalar cómo el saldo y el libro **Actividad reciente** se actualizan con la explicación en español simple.
+### Acto 1 (0:15 – 0:50) · Prueba de Integración Real (`Belo MCP Real`, `$0` fondeado)
+> *"No hace falta tener saldo fondeado para comprobar que la app habla con Belo de verdad:"*
+1. En el celular (APK nativo), mostrar que al abrir la app ya restauró la **sesión persistente OAuth 2.1 (`belo_mcp_session.json`)** en `Belo MCP Real` sin volver a loguear.
+2. Pulsar **Sincronizar**: muestra exactamente **`USD 0,00`** (`$ 0,00 ARS`, `USD 0,00`, `R$ 0,00 BRL`) sin mezclar datos de prueba.
+3. Señalar la tarjeta **Cotizaciones de Belo (`En vivo · $0 requerido`)** o preguntar por voz **"¿A cuánto está el dólar en Belo?"**: responde con la tasa real instantánea desde `api.belo.app/public/price` (`USDC/ARS`, `BRL/ARS`, `BTC`, `ETH`).
+4. Abrir **Apartado Pro → Inspector de llamadas MCP (JSON-RPC)**: mostrar las respuestas reales **`200 OK`** con latencia en `ms` (`mcp_tools_list`, lectura de cuenta y `belo_live_fx_rates`).
+5. Intentar **"Pasá $80.000 pesos a dólares"** en `Belo MCP Real`: el **Escudo en Rust** frena la operación antes de ejecutar por **saldo real insuficiente (`$0` movidos)**.
 
-### 0:50 – 1:20 · Reglas Claras + Escudo en Acción (Lo que el agente NO puede hacer)
-1. Pulsar **"Intentar envío de USD 500"** en la barra de prueba del escudo.
-2. Mostrar la tarjeta roja **"Frenada por tus reglas"**: el motor determinístico en Rust detuvo el movimiento antes de cotizarlo porque supera el tope por operación (`USD 150`) y el presupuesto diario (`USD 300`). **`$0` movidos.**
-3. Pulsar **"Intentar red cripto"**: el escudo también la frena porque en **Modo Simple** la red on-chain está bloqueada por seguridad.
+### Acto 2 (0:50 – 1:45) · Experiencia y Ejecución Completa (`Modo Demo`, mismo núcleo Rust)
+> *"Para no mover fondos personales en escena, cambiamos en 1 toque a Modo Demo sobre el mismo motor Rust:"*
+1. Tocar **Belo MCP Real → Modo Demo** y pedir por voz Push-to-Talk o botón **"Pasar $80.000 pesos a dólares"**: mostrar las **11 verificaciones en Rust**, la comisión exacta (`0,35%`) y aprobar en el modal oficial simulado con el código OTP **`482910`**.
+2. Pulsar **"Intentar envío de USD 500"** y **"Intentar red cripto"**: el escudo frena ambas al instante (límite por operación `USD 150` y red on-chain desactivada en **Modo Simple**). **`$0` movidos.**
+3. Mostrar **Rutinas programadas** (*"Pasajes de la U"* Lun–Vie `07:00`) con disparo de **notificación push nativa en Android** y confirmación humana obligatoria, más **Simular cobro de sueldo (`$250.000 ARS`)** con propuesta automática de apartar `20%` a alcancía (`4,8% anual`).
 
-### 1:20 – 1:45 · Migrar a Belo sin miedo (Ahorro automático proactivo)
-1. En la tarjeta **"Migrar a Belo sin miedo"**, pulsar **"Simular cobro de sueldo ($250.000 ARS)"**.
-2. Mostrar cómo se acreditan los pesos y el copiloto prepara automáticamente la propuesta de apartar el `20%` (`$50.000 ARS`) en dólares digitales dentro de la alcancía **Fondo de tranquilidad (`4,8% anual`)**, esperando siempre tu confirmación.
-
-### 1:45 – 2:00 · Apartado Pro + Cierre
-1. Cambiar al **Apartado Pro** (en Modo Oscuro si se desea lucir el contraste).
-2. Mostrar brevemente los rieles granulares (`Red Cripto on-chain` apagada por defecto), el **Inspector JSON-RPC de Belo MCP** (`https://b2b.belo.app/mcp`), y el **Libro de auditoría determinístico** con claves de idempotencia.
-> "Belo ya resolvió la ejecución segura; nosotros construimos el copiloto y las reglas para que millones de personas en LatAm puedan usarla sin miedo."
+### 1:45 – 2:00 · Cierre
+> "Belo ya resolvió la infraestructura y el servidor MCP; nosotros construimos la experiencia simple en español, las rutinas con control humano y el guardián determinístico en Rust para PC y Android — listo para integrarse en la app de Belo vía **UniFFI**."
 
 ---
 
@@ -58,8 +54,19 @@
 >
 > Cerramos dos hitos hoy:
 > 1. Rediseño completo en Modo Claro y Modo Oscuro eliminando el ruido de tarjetas para priorizar claridad financiera y contraste real.
-> 2. Auditoría de seguridad en Rust (`13/13` tests pasando y `0` warnings en `clippy`): aritmética decimal chequeada contra desbordamientos, secretos redactados en memoria y cliente OAuth 2.1 PKCE listo para `b2b.belo.app/mcp`.
+> 2. Auditoría de seguridad en Rust con aritmética decimal chequeada contra desbordamientos, secretos redactados en memoria y cliente OAuth 2.1 PKCE listo para `b2b.belo.app/mcp`.
 >
-> Próximo paso: prueba nativa en Windows y demo de punta a punta.
+> Próximo paso: compilación nativa en Android y demo de punta a punta.
 >
 > #BuildInPublic #Rust #Tauri #FintechLatam
+
+### Post 3 (X / LinkedIn — APK Android, Rutinas Push y Prueba Real con `$0`)
+> Listo el build nativo Android ARM64 de **belo Copilot** para @30x_org × @belo_app
+>
+> Qué sumamos en la recta final:
+> - **Sesión MCP persistente + estado real aislado**: tu cuenta real muestra su saldo exacto (`USD 0,00` sin mezclar datos Demo) y conserva el login OAuth 2.1 entre reinicios.
+> - **Cotizaciones reales con `$0`**: consulta en vivo dólar digital, real Pix, Bitcoin y Ethereum (`api.belo.app/public/price`) por pantalla o por voz.
+> - **Rutinas programadas**: avisos push nativos en Android (*"Pasajes de la U"*) con confirmación humana obligatoria.
+> - `36/36` pruebas unitarias en Rust y `0` warnings en Clippy.
+>
+> #BuildInPublic #BancaAgentica #RustLang #TauriMobile

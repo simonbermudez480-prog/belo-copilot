@@ -1,5 +1,16 @@
 import { useState } from "react";
-import { CheckCircle2, ExternalLink, KeyRound, ShieldCheck, Wifi } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  Wifi,
+} from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -21,8 +32,11 @@ interface BeloConnectDialogProps {
   mode: ConnectionMode;
   oauthStatus: OAuthStatus;
   busy: boolean;
+  error: string | null;
   onSelectMode: (mode: ConnectionMode) => void;
   onStartOAuth: (allowOperate: boolean) => void;
+  onSyncAccount: () => void;
+  onDisconnect: () => void;
 }
 
 export function BeloConnectDialog({
@@ -31,17 +45,49 @@ export function BeloConnectDialog({
   mode,
   oauthStatus,
   busy,
+  error,
   onSelectMode,
   onStartOAuth,
+  onSyncAccount,
+  onDisconnect,
 }: BeloConnectDialogProps) {
   const [allowOperate, setAllowOperate] = useState(true);
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const visibleError = urlError ?? error;
+
+  const handleOpenAuthUrl = async () => {
+    if (!oauthStatus.authorizationUrl) return;
+    setUrlError(null);
+    try {
+      await beloBridge.openBeloUrl(oauthStatus.authorizationUrl);
+    } catch (err) {
+      setUrlError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo abrir el login oficial de Belo."
+      );
+    }
+  };
+
+  const handleCopyAuthUrl = async () => {
+    if (!oauthStatus.authorizationUrl) return;
+    try {
+      await navigator.clipboard.writeText(oauthStatus.authorizationUrl);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 1800);
+    } catch {
+      // Clipboard may be unavailable on restricted webviews
+    }
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="surface-sheet max-w-xl rounded-2xl p-6">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-xl tracking-tight">
-            <Wifi className="h-5 w-5 text-primary" />
+      <DialogContent className="surface-sheet max-w-xl rounded-2xl p-4 sm:p-6">
+        <DialogHeader className="min-w-0">
+          <DialogTitle className="flex items-center gap-2 pr-7 text-lg sm:text-xl tracking-tight">
+            <Wifi className="h-5 w-5 shrink-0 text-primary" />
             <span>Conexión con Belo MCP</span>
           </DialogTitle>
           <DialogDescription>
@@ -50,14 +96,14 @@ export function BeloConnectDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-4">
           {/* Mode Selector */}
           <div className="grid gap-3 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => onSelectMode("simulated")}
               className={cn(
-                "rounded-xl border p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "min-w-0 rounded-xl border p-3.5 sm:p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 mode === "simulated"
                   ? "border-primary bg-secondary/70"
                   : "border-border bg-background/60 hover:bg-accent/40"
@@ -71,7 +117,7 @@ export function BeloConnectDialog({
               </div>
               <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed">
                 Imita saldos, alcancías, cotizaciones y OTP de Belo sin cuentas
-                reales ni depender del WiFi del evento.
+                reales ni depender de la red del evento.
               </p>
             </button>
 
@@ -79,7 +125,7 @@ export function BeloConnectDialog({
               type="button"
               onClick={() => onSelectMode("beloMcpLive")}
               className={cn(
-                "rounded-xl border p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "min-w-0 rounded-xl border p-3.5 sm:p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 mode === "beloMcpLive"
                   ? "border-primary bg-secondary/70"
                   : "border-border bg-background/60 hover:bg-accent/40"
@@ -93,8 +139,8 @@ export function BeloConnectDialog({
                   <Badge variant="default">Activo</Badge>
                 )}
               </div>
-              <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed">
-                Conecta desde local por HTTP + OAuth a{" "}
+              <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed break-words">
+                Conecta por HTTP + OAuth a{" "}
                 <span className="font-mono text-foreground">
                   b2b.belo.app/mcp
                 </span>{" "}
@@ -104,21 +150,26 @@ export function BeloConnectDialog({
           </div>
 
           {/* Recessed OAuth Scope Panel */}
-          <div className="surface-well space-y-3 rounded-xl p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-primary" />
+          <div className="surface-well min-w-0 space-y-3 rounded-xl p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <KeyRound className="h-4 w-4 shrink-0 text-primary" />
                 <span className="text-sm font-semibold text-foreground">
                   Permisos OAuth al conectar
                 </span>
+                {oauthStatus.connected ? (
+                  <Badge variant="success">Conectado</Badge>
+                ) : oauthStatus.pendingExchange ? (
+                  <Badge variant="warning">Finalizando...</Badge>
+                ) : null}
               </div>
-              <span className="font-mono text-xs text-muted-foreground">
+              <span className="font-mono text-[11px] text-muted-foreground break-all">
                 {oauthStatus.mcpUrl}
               </span>
             </div>
 
-            <div className="flex items-center justify-between border-t border-border pt-3 text-xs">
-              <div>
+            <div className="flex items-center justify-between gap-3 border-t border-border pt-3 text-xs">
+              <div className="min-w-0">
                 <p className="font-medium text-foreground">
                   Consultar saldos, movimientos y alcancías
                 </p>
@@ -126,11 +177,11 @@ export function BeloConnectDialog({
                   Habilitado por defecto en Belo.
                 </p>
               </div>
-              <CheckCircle2 className="h-4 w-4 text-success" />
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
             </div>
 
-            <div className="flex items-center justify-between border-t border-border pt-3 text-xs">
-              <div>
+            <div className="flex items-center justify-between gap-3 border-t border-border pt-3 text-xs">
+              <div className="min-w-0">
                 <p className="font-medium text-foreground">
                   Operar (transferir, convertir y retirar por Pix)
                 </p>
@@ -145,35 +196,93 @@ export function BeloConnectDialog({
               />
             </div>
 
-            <p className="border-t border-border pt-3 text-xs text-muted-foreground leading-relaxed">
+            <p className="border-t border-border pt-3 text-xs text-muted-foreground leading-relaxed break-words">
               {oauthStatus.note}
             </p>
 
-            {oauthStatus.authorizationUrl && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
-                <span className="max-w-xs truncate font-mono text-muted-foreground">
+            {oauthStatus.connected && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                <div className="text-[11px] text-muted-foreground">
+                  {oauthStatus.discoveredTools.length > 0
+                    ? `${oauthStatus.discoveredTools.length} herramientas MCP detectadas`
+                    : "Sesión persistente activa"}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={onSyncAccount}
+                    className="h-8 text-xs"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Sincronizar cuenta</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={onDisconnect}
+                    className="h-8 text-xs text-destructive hover:text-destructive"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Desconectar</span>
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {oauthStatus.authorizationUrl && !oauthStatus.connected && (
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+                <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">
                   {oauthStatus.authorizationUrl}
                 </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    oauthStatus.authorizationUrl &&
-                    void beloBridge.openBeloUrl(oauthStatus.authorizationUrl)
-                  }
-                  className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
-                >
-                  <span>Abrir login Belo</span>
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void handleCopyAuthUrl()}
+                    aria-label="Copiar enlace de acceso Belo"
+                    className="h-7 px-2"
+                  >
+                    {copiedUrl ? (
+                      <Check className="h-3.5 w-3.5 text-success" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenAuthUrl()}
+                    className="inline-flex items-center gap-1 rounded-md bg-secondary px-2.5 py-1 font-semibold text-secondary-foreground hover:bg-accent"
+                  >
+                    <span>Abrir login Belo</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             )}
           </div>
+
+          {visibleError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-xs text-foreground"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+              <span className="min-w-0 break-words">{visibleError}</span>
+            </div>
+          )}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="pt-1">
           <Button
             type="button"
             variant="ghost"
+            className="w-full sm:w-auto"
             onClick={() => onOpenChange(false)}
           >
             Cerrar
@@ -181,10 +290,18 @@ export function BeloConnectDialog({
           <Button
             type="button"
             disabled={busy}
-            onClick={() => onStartOAuth(allowOperate)}
+            className="w-full sm:w-auto"
+            onClick={() => {
+              setUrlError(null);
+              onStartOAuth(allowOperate);
+            }}
           >
-            <ShieldCheck className="h-4 w-4" />
-            <span>Preparar conexión OAuth con Belo</span>
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span>
+              {oauthStatus.connected
+                ? "Reconectar OAuth con Belo"
+                : "Preparar conexión OAuth con Belo"}
+            </span>
           </Button>
         </DialogFooter>
       </DialogContent>

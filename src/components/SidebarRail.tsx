@@ -48,30 +48,72 @@ export function SidebarRail({
 
   return (
     <>
-      {/* Mobile & Tablet Top Bar (< lg) — non-sticky so scrolled content is never hidden */}
-      <header className="relative z-30 border-b border-border bg-[var(--rail)] px-4 py-3 lg:hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div
-              aria-hidden="true"
-              className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.26)]"
-            >
-              <span className="text-base font-bold leading-none">b</span>
+      {/* Mobile & Tablet Top Bar (< lg) — compact 2-tier app chrome with safe-area top */}
+      <header className="relative z-30 border-b border-border bg-[var(--rail)] px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 lg:hidden">
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div
+                aria-hidden="true"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.26)]"
+              >
+                <span className="text-base font-bold leading-none">b</span>
+              </div>
+              <span className="truncate text-sm font-bold tracking-tight text-foreground">
+                belo Copilot
+              </span>
             </div>
-            <span className="text-sm font-bold tracking-tight text-foreground">
-              belo Copilot
-            </span>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onOpenConnect}
+                className="h-8 px-2.5 text-xs"
+              >
+                <Wifi className="h-3.5 w-3.5 text-primary" />
+                <span>{connectionMode === "beloMcpLive" ? "MCP" : "Demo"}</span>
+              </Button>
+              <Button
+                variant={panicFrozen ? "destructive" : "outline"}
+                size="sm"
+                onClick={onTogglePanic}
+                className="h-8 px-2.5 text-xs"
+                aria-label={panicFrozen ? "Reactivar agente" : "Congelar agente"}
+              >
+                {panicFrozen ? (
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5 text-success" />
+                )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onToggleDark}
+                className="h-8 w-8"
+                aria-label={
+                  dark ? "Cambiar a modo claro" : "Cambiar a modo oscuro"
+                }
+              >
+                {dark ? (
+                  <Sun className="h-4 w-4" />
+                ) : (
+                  <Moon className="h-4 w-4" />
+                )}
+              </Button>
+            </div>
           </div>
 
           <nav
             aria-label="Modo de vista móvil"
-            className="inline-flex items-center rounded-xl border border-border bg-card/70 p-0.5"
+            className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-card/70 p-1"
           >
             <button
               type="button"
               onClick={() => onViewModeChange("simple")}
               className={cn(
-                "rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 viewMode === "simple"
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground"
@@ -83,7 +125,7 @@ export function SidebarRail({
               type="button"
               onClick={() => onViewModeChange("pro")}
               className={cn(
-                "rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 viewMode === "pro"
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground"
@@ -92,46 +134,6 @@ export function SidebarRail({
               Apartado Pro
             </button>
           </nav>
-
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onOpenConnect}
-              className="h-8 px-2.5 text-xs"
-            >
-              <Wifi className="h-3.5 w-3.5 text-primary" />
-              <span>{connectionMode === "beloMcpLive" ? "MCP" : "Demo"}</span>
-            </Button>
-            <Button
-              variant={panicFrozen ? "destructive" : "outline"}
-              size="sm"
-              onClick={onTogglePanic}
-              className="h-8 px-2.5 text-xs"
-              aria-label={panicFrozen ? "Reactivar agente" : "Congelar agente"}
-            >
-              {panicFrozen ? (
-                <ShieldAlert className="h-3.5 w-3.5" />
-              ) : (
-                <ShieldCheck className="h-3.5 w-3.5 text-success" />
-              )}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onToggleDark}
-              className="h-8 w-8"
-              aria-label={
-                dark ? "Cambiar a modo claro" : "Cambiar a modo oscuro"
-              }
-            >
-              {dark ? (
-                <Sun className="h-4 w-4" />
-              ) : (
-                <Moon className="h-4 w-4" />
-              )}
-            </Button>
-          </div>
         </div>
       </header>
 

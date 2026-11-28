@@ -6,17 +6,29 @@ import type {
   BeloQuote,
   ConnectionMode,
   Contact,
+  CreateRoutineRequest,
   Currency,
   DashboardSnapshot,
+  LiveMarketRates,
   McpTraceEntry,
   OAuthStatus,
+  OperationKind,
   PaymentRail,
   PiggyBank,
   PolicyCheckItem,
   PolicyVerdict,
   ProposalStatus,
+  RoutineFrequency,
+  RoutineTriggerResult,
   RuleSet,
   RuleUpdateRequest,
+  ScheduledRoutine,
+  StructuredActionRequest,
+  VoiceExecutionResult,
+  VoiceSpeechResult,
+  VoiceStatus,
+  VoiceTranscriptionResult,
+  VoiceUiEffect,
 } from "@/types/belo";
 
 const DEMO_OTP = "482910";
@@ -93,6 +105,150 @@ function shortId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
+function todayYmd(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function frequencyShortLabel(freq: RoutineFrequency): string {
+  switch (freq) {
+    case "daily":
+      return "Todos los días";
+    case "weekdays":
+      return "Lun–Vie";
+    case "weekly":
+      return "Semanal";
+  }
+}
+
+function formatRoutineNextLabel(
+  freq: RoutineFrequency,
+  timeHhmm: string,
+  enabled: boolean,
+  skippedToday: boolean,
+  triggeredToday: boolean
+): string {
+  if (!enabled) return "Pausada";
+  if (skippedToday) return `Omitida hoy · ${frequencyShortLabel(freq)} ${timeHhmm}`;
+  if (triggeredToday) return `Notificada hoy · ${frequencyShortLabel(freq)} ${timeHhmm}`;
+  return `${frequencyShortLabel(freq)} · ${timeHhmm} hs`;
+}
+
+function validateHhmm(raw: string): string {
+  const parts = raw.trim().split(":");
+  if (parts.length !== 2) throw new Error("Formato de hora inválido. Usa HH:MM.");
+  const h = Number.parseInt(parts[0], 10);
+  const m = Number.parseInt(parts[1], 10);
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    throw new Error("La hora debe estar entre 00:00 y 23:59.");
+  }
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function buildStructuredIntent(
+  idempotencyKey: string,
+  kind: OperationKind,
+  sourceCurrency: Currency,
+  targetCurrency: Currency,
+  sourceAmount: string,
+  recipientLabel: string,
+  piggyBankId: string | null | undefined,
+  originPrefix: string
+): ActionIntent {
+  const trimmedRecipient = recipientLabel.trim();
+  if (trimmedRecipient.length > 64) {
+    throw new Error("El destinatario supera el máximo de 64 caracteres.");
+  }
+  switch (kind) {
+    case "convertCurrency":
+      if (sourceCurrency === targetCurrency) {
+        throw new Error("Elige dos monedas distintas para cambiar.");
+      }
+      return {
+        idempotencyKey,
+        kind,
+        rail: "internalSwap",
+        sourceCurrency,
+        targetCurrency,
+        sourceAmount,
+        recipientLabel: `Cuenta ${currencySimpleName(targetCurrency)}`,
+        piggyBankId: null,
+        originalPrompt: `${originPrefix}: Cambiar ${sourceAmount} ${sourceCurrency} a ${targetCurrency}`,
+      };
+    case "fundPiggyBank": {
+      const pb = state.piggyBanks.find((p) => p.id === piggyBankId) ?? state.piggyBanks[0];
+      return {
+        idempotencyKey,
+        kind,
+        rail: "piggyBank",
+        sourceCurrency,
+        targetCurrency: "USDC",
+        sourceAmount,
+        recipientLabel: pb.name,
+        piggyBankId: pb.id,
+        originalPrompt: `${originPrefix}: Guardar ${sourceAmount} ${sourceCurrency} en «${pb.name}»`,
+      };
+    }
+    case "transferBelotag":
+      if (!trimmedRecipient) throw new Error("Ingresa el @belotag de destino.");
+      return {
+        idempotencyKey,
+        kind,
+        rail: "belotag",
+        sourceCurrency,
+        targetCurrency: sourceCurrency,
+        sourceAmount,
+        recipientLabel: trimmedRecipient,
+        piggyBankId: null,
+        originalPrompt: `${originPrefix}: Enviar ${sourceAmount} ${sourceCurrency} a ${trimmedRecipient}`,
+      };
+    case "transferCvu":
+      if (!trimmedRecipient) throw new Error("Ingresa el alias, CVU o CBU de destino.");
+      return {
+        idempotencyKey,
+        kind,
+        rail: "cvuAlias",
+        sourceCurrency,
+        targetCurrency: sourceCurrency,
+        sourceAmount,
+        recipientLabel: trimmedRecipient,
+        piggyBankId: null,
+        originalPrompt: `${originPrefix}: Transferir ${sourceAmount} ${sourceCurrency} a ${trimmedRecipient}`,
+      };
+    case "withdrawPix":
+      if (!trimmedRecipient) throw new Error("Ingresa la clave Pix o comercio destino.");
+      return {
+        idempotencyKey,
+        kind,
+        rail: "pix",
+        sourceCurrency,
+        targetCurrency: "BRL",
+        sourceAmount,
+        recipientLabel: trimmedRecipient,
+        piggyBankId: null,
+        originalPrompt: `${originPrefix}: Pagar Pix desde ${sourceAmount} ${sourceCurrency} a ${trimmedRecipient}`,
+      };
+    case "transferCrypto":
+      if (!trimmedRecipient) throw new Error("Ingresa la dirección on-chain destino.");
+      return {
+        idempotencyKey,
+        kind,
+        rail: "crypto",
+        sourceCurrency,
+        targetCurrency: sourceCurrency,
+        sourceAmount,
+        recipientLabel: trimmedRecipient,
+        piggyBankId: null,
+        originalPrompt: `${originPrefix}: Envío cripto ${sourceAmount} ${sourceCurrency} a ${trimmedRecipient}`,
+      };
+    case "simulateSalaryDeposit":
+      throw new Error("Operación no válida para movimiento estructurado.");
+  }
+}
+
 interface SandboxMemory {
   mode: ConnectionMode;
   balances: AccountBalance[];
@@ -100,10 +256,42 @@ interface SandboxMemory {
   contacts: Contact[];
   rules: RuleSet;
   activeProposal: ActionProposal | null;
+  routines: ScheduledRoutine[];
   auditLog: AuditEntry[];
   mcpTraces: McpTraceEntry[];
+  liveBalances: AccountBalance[];
+  livePiggyBanks: PiggyBank[];
+  liveAuditLog: AuditEntry[];
+  liveMcpTraces: McpTraceEntry[];
+  liveRates: LiveMarketRates | null;
   executedKeys: Set<string>;
   oauthStatus: OAuthStatus;
+}
+
+function emptyLiveBalances(): AccountBalance[] {
+  return [
+    {
+      currency: "ARS",
+      simpleLabel: "Pesos argentinos",
+      helperText: "Saldo real sincronizado desde tu cuenta de Belo",
+      amount: "0.00",
+      usdEquivalent: "0.00",
+    },
+    {
+      currency: "USDC",
+      simpleLabel: "Dólares digitales",
+      helperText: "Saldo real sincronizado desde tu cuenta de Belo",
+      amount: "0.00",
+      usdEquivalent: "0.00",
+    },
+    {
+      currency: "BRL",
+      simpleLabel: "Reales para Pix",
+      helperText: "Saldo real sincronizado desde tu cuenta de Belo",
+      amount: "0.00",
+      usdEquivalent: "0.00",
+    },
+  ];
 }
 
 const now = Date.now();
@@ -228,37 +416,105 @@ const state: SandboxMemory = {
     },
   ],
   executedKeys: new Set<string>(),
+  liveBalances: emptyLiveBalances(),
+  livePiggyBanks: [],
+  liveAuditLog: [],
+  liveMcpTraces: [],
+  liveRates: null,
+  routines: [
+    {
+      id: "rt-pasajes-u",
+      label: "Pasajes de la U",
+      kind: "transferBelotag",
+      sourceCurrency: "USDC",
+      targetCurrency: "USDC",
+      amount: "5.00",
+      recipientLabel: "@sofia",
+      piggyBankId: null,
+      frequency: "weekdays",
+      timeHhmm: "07:00",
+      enabled: true,
+      requirePushConfirmation: true,
+      lastTriggeredDate: null,
+      skippedDate: null,
+      nextRunLabel: "Lun–Vie · 07:00 hs",
+    },
+    {
+      id: "rt-ahorro-viernes",
+      label: "Ahorro semanal a Alcancía",
+      kind: "fundPiggyBank",
+      sourceCurrency: "USDC",
+      targetCurrency: "USDC",
+      amount: "25.00",
+      recipientLabel: "Fondo de tranquilidad",
+      piggyBankId: "pb-tranquilidad",
+      frequency: "weekly",
+      timeHhmm: "18:00",
+      enabled: true,
+      requirePushConfirmation: true,
+      lastTriggeredDate: null,
+      skippedDate: null,
+      nextRunLabel: "Semanal · 18:00 hs",
+    },
+  ],
   oauthStatus: {
     mcpUrl: BELO_MCP_URL,
     connected: false,
     clientIdRegistered: false,
+    pendingExchange: false,
     grantedScopes: ["read"],
     authorizationUrl: null,
-    note: "En la app Windows (Tauri) el flujo OAuth PKCE se conecta directo a https://b2b.belo.app/mcp.",
+    lastSyncedAt: null,
+    discoveredTools: [],
+    note: "En la app nativa (Tauri v2) el flujo OAuth PKCE se conecta directo a https://b2b.belo.app/mcp.",
   },
 };
+
+function activeBalances(): AccountBalance[] {
+  return state.mode === "beloMcpLive" ? state.liveBalances : state.balances;
+}
+
+function activePiggyBanks(): PiggyBank[] {
+  return state.mode === "beloMcpLive" ? state.livePiggyBanks : state.piggyBanks;
+}
+
+function activeAuditLog(): AuditEntry[] {
+  return state.mode === "beloMcpLive" ? state.liveAuditLog : state.auditLog;
+}
+
+function activeTraces(): McpTraceEntry[] {
+  return state.mode === "beloMcpLive" ? state.liveMcpTraces : state.mcpTraces;
+}
 
 function recalcEquivalents() {
   state.balances = state.balances.map((b) => ({
     ...b,
     usdEquivalent: toFixed2(toUsd(b.currency, Number.parseFloat(b.amount))),
   }));
+  state.liveBalances = state.liveBalances.map((b) => ({
+    ...b,
+    usdEquivalent: toFixed2(toUsd(b.currency, Number.parseFloat(b.amount))),
+  }));
 }
 
 function buildSnapshot(): DashboardSnapshot {
-  const accountsUsd = state.balances.reduce(
+  const balances = activeBalances();
+  const piggyBanks = activePiggyBanks();
+  const auditLog = activeAuditLog();
+  const mcpTraces = activeTraces();
+  const accountsUsd = balances.reduce(
     (sum, b) => sum + Number.parseFloat(b.usdEquivalent),
     0
   );
-  const piggyUsd = state.piggyBanks.reduce(
+  const piggyUsd = piggyBanks.reduce(
     (sum, p) => sum + toUsd(p.currency, Number.parseFloat(p.balance)),
     0
   );
   return {
     mode: state.mode,
     totalUsdDisplay: toFixed2(accountsUsd + piggyUsd),
-    balances: state.balances.map((b) => ({ ...b })),
-    piggyBanks: state.piggyBanks.map((p) => ({ ...p })),
+    balances: balances.map((b) => ({ ...b })),
+    piggyBanks: piggyBanks.map((p) => ({ ...p })),
     contacts: state.contacts.map((c) => ({ ...c })),
     rules: {
       ...state.rules,
@@ -273,13 +529,79 @@ function buildSnapshot(): DashboardSnapshot {
           checks: state.activeProposal.checks.map((c) => ({ ...c })),
         }
       : null,
-    auditLog: state.auditLog.map((a) => ({ ...a })),
-    mcpTraces: state.mcpTraces.map((t) => ({ ...t })),
+    routines: state.routines.map((r) => ({ ...r })),
+    auditLog: auditLog.map((a) => ({ ...a })),
+    mcpTraces: mcpTraces.map((t) => ({ ...t })),
     oauthStatus: {
       ...state.oauthStatus,
       grantedScopes: [...state.oauthStatus.grantedScopes],
+      discoveredTools: [...state.oauthStatus.discoveredTools],
     },
+    liveRates: state.liveRates
+      ? {
+          ...state.liveRates,
+          rates: state.liveRates.rates.map((r) => ({ ...r })),
+        }
+      : null,
   };
+}
+
+function demoReferenceRates(): LiveMarketRates {
+  return {
+    fetchedAt: new Date().toISOString(),
+    sourceLabel: "Referencia Demo (app nativa consulta api.belo.app en vivo)",
+    isLive: false,
+    rates: [
+      {
+        pairCode: "USDC/ARS",
+        label: "Dólar digital",
+        quoteCurrency: "ARS",
+        bid: "1728.68",
+        ask: "1753.94",
+        spreadPercent: "1.44",
+      },
+      {
+        pairCode: "BRL/ARS",
+        label: "Real Pix",
+        quoteCurrency: "ARS",
+        bid: "306.19",
+        ask: "321.51",
+        spreadPercent: "4.76",
+      },
+      {
+        pairCode: "BTC/USDC",
+        label: "Bitcoin",
+        quoteCurrency: "USD",
+        bid: "58948.06",
+        ask: "60138.94",
+        spreadPercent: "1.98",
+      },
+      {
+        pairCode: "ETH/USDC",
+        label: "Ethereum",
+        quoteCurrency: "USD",
+        bid: "1636.74",
+        ask: "1669.81",
+        spreadPercent: "1.98",
+      },
+    ],
+  };
+}
+
+function formatMarketRatesSpanishSandbox(market: LiveMarketRates): string {
+  const parts = market.rates.map((r) => {
+    const name =
+      r.label === "Dólar digital"
+        ? "dólar digital"
+        : r.label === "Real Pix"
+          ? "real Pix"
+          : r.label;
+    if (r.quoteCurrency === "ARS") {
+      return `${name} a ${Math.round(Number.parseFloat(r.ask))} pesos compra y ${Math.round(Number.parseFloat(r.bid))} pesos venta`;
+    }
+    return `${name} a ${Math.round(Number.parseFloat(r.ask))} dólares`;
+  });
+  return `Cotización de referencia en Modo Demo: ${parts.join("; ")}.`;
 }
 
 function recordTrace(
@@ -289,7 +611,8 @@ function recordTrace(
   requestSummary: string,
   responseSummary: string
 ) {
-  state.mcpTraces.unshift({
+  const traces = activeTraces();
+  traces.unshift({
     id: `tr-${shortId()}`,
     timestamp: new Date().toISOString(),
     toolName,
@@ -299,7 +622,7 @@ function recordTrace(
     requestSummary,
     responseSummary,
   });
-  if (state.mcpTraces.length > 30) state.mcpTraces.length = 30;
+  if (traces.length > 30) traces.length = 30;
 }
 
 function extractPercent(lower: string): number | null {
@@ -653,7 +976,7 @@ function evaluatePolicy(
   );
 
   const available = Number.parseFloat(
-    state.balances.find((b) => b.currency === intent.sourceCurrency)?.amount ?? "0"
+    activeBalances().find((b) => b.currency === intent.sourceCurrency)?.amount ?? "0"
   );
   const totalNeeded = round2(srcAmt + feeSrc);
   const hasBal = available >= totalNeeded;
@@ -874,6 +1197,170 @@ export const sandboxEngine = {
 
   proposeAction(prompt: string): DashboardSnapshot {
     const intent = parseSpanishIntent(prompt);
+    return this.finalizeProposal(intent);
+  },
+
+  proposeStructuredAction(req: StructuredActionRequest): DashboardSnapshot {
+    const amountNum = Number.parseFloat(req.amount.trim().replace(",", "."));
+    if (!Number.isFinite(amountNum) || amountNum <= 0 || amountNum > 1_000_000_000) {
+      throw new Error("Ingresa un monto numérico válido mayor a cero.");
+    }
+    const sourceAmount = toFixed2(amountNum);
+    const intent = buildStructuredIntent(
+      `man-${shortId()}`,
+      req.kind,
+      req.sourceCurrency,
+      req.targetCurrency,
+      sourceAmount,
+      req.recipientLabel,
+      req.piggyBankId,
+      "Movimiento manual"
+    );
+    return this.finalizeProposal(intent);
+  },
+
+  createRoutine(req: CreateRoutineRequest): DashboardSnapshot {
+    const label = req.label.trim();
+    if (!label || label.length > 48) {
+      throw new Error("El nombre de la rutina debe tener entre 1 y 48 caracteres.");
+    }
+    const amountNum = Number.parseFloat(req.amount.trim().replace(",", "."));
+    if (!Number.isFinite(amountNum) || amountNum <= 0 || amountNum > 1_000_000_000) {
+      throw new Error("Ingresa un monto numérico válido mayor a cero.");
+    }
+    const sourceAmount = toFixed2(amountNum);
+    const timeHhmm = validateHhmm(req.timeHhmm);
+    const preview = buildStructuredIntent(
+      "routine-validate",
+      req.kind,
+      req.sourceCurrency,
+      req.targetCurrency,
+      sourceAmount,
+      req.recipientLabel,
+      req.piggyBankId,
+      "Rutina programada"
+    );
+    const routine: ScheduledRoutine = {
+      id: `rt-${shortId()}`,
+      label,
+      kind: preview.kind,
+      sourceCurrency: preview.sourceCurrency,
+      targetCurrency: preview.targetCurrency,
+      amount: sourceAmount,
+      recipientLabel: preview.recipientLabel,
+      piggyBankId: preview.piggyBankId,
+      frequency: req.frequency,
+      timeHhmm,
+      enabled: true,
+      requirePushConfirmation: true,
+      lastTriggeredDate: null,
+      skippedDate: null,
+      nextRunLabel: formatRoutineNextLabel(req.frequency, timeHhmm, true, false, false),
+    };
+    state.routines.unshift(routine);
+    recordTrace(
+      "routine_created",
+      "201 CREATED",
+      8,
+      `id=${routine.id} freq=${req.frequency} time=${timeHhmm}`,
+      `${routine.label} (${routine.amount} ${routine.sourceCurrency})`
+    );
+    return buildSnapshot();
+  },
+
+  toggleRoutine(routineId: string, enabled: boolean): DashboardSnapshot {
+    const r = state.routines.find((x) => x.id === routineId);
+    if (!r) throw new Error("No se encontró la rutina seleccionada.");
+    const today = todayYmd();
+    r.enabled = enabled;
+    r.nextRunLabel = formatRoutineNextLabel(
+      r.frequency,
+      r.timeHhmm,
+      enabled,
+      r.skippedDate === today,
+      r.lastTriggeredDate === today
+    );
+    return buildSnapshot();
+  },
+
+  skipRoutineToday(routineId: string): DashboardSnapshot {
+    const r = state.routines.find((x) => x.id === routineId);
+    if (!r) throw new Error("No se encontró la rutina seleccionada.");
+    const today = todayYmd();
+    r.skippedDate = today;
+    r.nextRunLabel = formatRoutineNextLabel(
+      r.frequency,
+      r.timeHhmm,
+      r.enabled,
+      true,
+      r.lastTriggeredDate === today
+    );
+    return buildSnapshot();
+  },
+
+  deleteRoutine(routineId: string): DashboardSnapshot {
+    state.routines = state.routines.filter((x) => x.id !== routineId);
+    return buildSnapshot();
+  },
+
+  triggerRoutine(routineId: string, forceDemo: boolean): RoutineTriggerResult {
+    const r = state.routines.find((x) => x.id === routineId);
+    if (!r) throw new Error("No se encontró la rutina seleccionada.");
+    if (!r.enabled) throw new Error("La rutina está pausada. Actívala primero.");
+    const today = todayYmd();
+    if (!forceDemo && r.skippedDate === today) {
+      throw new Error("Esta rutina fue omitida por hoy.");
+    }
+    if (!forceDemo && r.lastTriggeredDate === today) {
+      throw new Error("Esta rutina ya se disparó hoy.");
+    }
+
+    const intent = buildStructuredIntent(
+      `routine-${r.id}-${today}`,
+      r.kind,
+      r.sourceCurrency,
+      r.targetCurrency,
+      r.amount,
+      r.recipientLabel,
+      r.piggyBankId,
+      `Rutina «${r.label}»`
+    );
+    this.finalizeProposal(intent);
+    r.lastTriggeredDate = today;
+    r.nextRunLabel = formatRoutineNextLabel(
+      r.frequency,
+      r.timeHhmm,
+      r.enabled,
+      r.skippedDate === today,
+      true
+    );
+    const snap = buildSnapshot();
+    const blocked = snap.activeProposal?.status === "blockedByPolicy";
+    const notificationTitle = blocked
+      ? `Escudo frenó rutina: ${r.label}`
+      : `Confirmar rutina: ${r.label}`;
+    const notificationBody = blocked
+      ? snap.activeProposal?.blockedReason ?? "Detenida por el escudo de reglas."
+      : `${r.amount} ${r.sourceCurrency} → ${r.recipientLabel} · Toca para aprobar con Belo`;
+
+    recordTrace(
+      "routine_triggered",
+      blocked ? "BLOCKED" : "PUSH_SENT",
+      12,
+      `id=${r.id} date=${today}`,
+      notificationBody
+    );
+
+    return {
+      routineId: r.id,
+      notificationTitle,
+      notificationBody,
+      blocked,
+      snapshot: snap,
+    };
+  },
+
+  finalizeProposal(intent: ActionIntent): DashboardSnapshot {
     const quote = createQuote(intent);
     const ev = evaluatePolicy(intent, quote);
     const status: ProposalStatus =
@@ -896,7 +1383,7 @@ export const sandboxEngine = {
     };
 
     if (status === "blockedByPolicy" && ev.blockedReason) {
-      state.auditLog.unshift({
+      activeAuditLog().unshift({
         id: `aud-${shortId()}`,
         idempotencyKey: intent.idempotencyKey,
         timestamp: new Date().toISOString(),
@@ -1037,6 +1524,9 @@ export const sandboxEngine = {
   },
 
   simulateIncomeDeposit(): DashboardSnapshot {
+    if (state.mode === "beloMcpLive") {
+      throw new Error("El simulador de sueldo solo aplica en Modo Demo.");
+    }
     const depositArs = 250000;
     const arsBal = state.balances.find((b) => b.currency === "ARS");
     if (arsBal) {
@@ -1092,6 +1582,7 @@ export const sandboxEngine = {
 
   setConnectionMode(mode: ConnectionMode): DashboardSnapshot {
     state.mode = mode;
+    state.activeProposal = null;
     return buildSnapshot();
   },
 
@@ -1100,10 +1591,240 @@ export const sandboxEngine = {
       mcpUrl: BELO_MCP_URL,
       connected: false,
       clientIdRegistered: true,
+      pendingExchange: false,
       grantedScopes: allowOperate ? ["read", "operate"] : ["read"],
       authorizationUrl: "https://b2b.belo.app/mcp",
-      note: "Estás viendo la vista previa web. En la app de Windows (Tauri v2), el backend Rust ejecuta el registro dinámico OAuth 2.1 + PKCE local contra https://b2b.belo.app/mcp.",
+      lastSyncedAt: null,
+      discoveredTools: [],
+      note: "Estás viendo la vista previa web. En la app nativa (Tauri v2), el backend Rust ejecuta el registro dinámico OAuth 2.1 + PKCE local contra https://b2b.belo.app/mcp.",
     };
-    return { ...state.oauthStatus, grantedScopes: [...state.oauthStatus.grantedScopes] };
+    return {
+      ...state.oauthStatus,
+      grantedScopes: [...state.oauthStatus.grantedScopes],
+      discoveredTools: [...state.oauthStatus.discoveredTools],
+    };
+  },
+
+  finalizePendingBeloOAuth(): OAuthStatus {
+    return {
+      ...state.oauthStatus,
+      grantedScopes: [...state.oauthStatus.grantedScopes],
+      discoveredTools: [...state.oauthStatus.discoveredTools],
+    };
+  },
+
+  syncBeloMcpAccount(): DashboardSnapshot {
+    if (!state.oauthStatus.connected) {
+      throw new Error("Conecta tu cuenta de Belo por OAuth primero en la app nativa.");
+    }
+    return buildSnapshot();
+  },
+
+  disconnectBeloOAuth(): DashboardSnapshot {
+    state.mode = "simulated";
+    state.activeProposal = null;
+    state.liveBalances = emptyLiveBalances();
+    state.livePiggyBanks = [];
+    state.liveAuditLog = [];
+    state.liveMcpTraces = [];
+    state.oauthStatus = {
+      mcpUrl: BELO_MCP_URL,
+      connected: false,
+      clientIdRegistered: false,
+      pendingExchange: false,
+      grantedScopes: ["read"],
+      authorizationUrl: null,
+      lastSyncedAt: null,
+      discoveredTools: [],
+      note: "Sesión cerrada en vista previa web.",
+    };
+    return buildSnapshot();
+  },
+
+  fetchBeloLiveRates(): DashboardSnapshot {
+    const rates = demoReferenceRates();
+    state.liveRates = rates;
+    recordTrace(
+      "belo_live_fx_rates",
+      "200 OK",
+      24,
+      "GET api.belo.app/public/price (demo)",
+      rates.rates.map((r) => `${r.pairCode} ask=${r.ask}`).join(" | ")
+    );
+    return buildSnapshot();
+  },
+
+  getVoiceStatus(): VoiceStatus {
+    return {
+      configured: false,
+      provider: "BuildSol (LatAm AI)",
+      sttModel: "sol-transcribe-v1",
+      ttsEnabled: false,
+      holdShortcut: "Ctrl + Espacio",
+    };
+  },
+
+  transcribeVoice(
+    _audioBase64: string,
+    _mimeType: string
+  ): Promise<VoiceTranscriptionResult> {
+    return Promise.reject(
+      new Error(
+        "El micrófono directo vía BuildSol requiere ejecutar la app de escritorio Tauri en Windows."
+      )
+    );
+  },
+
+  synthesizeVoiceReply(_text: string): Promise<VoiceSpeechResult> {
+    return Promise.reject(
+      new Error(
+        "La síntesis de voz BuildSol se ejecuta de forma segura desde el backend Rust en Tauri."
+      )
+    );
+  },
+
+  executeVoiceCommand(transcript: string): VoiceExecutionResult {
+    const trimmed = transcript.trim();
+    const folded = trimmed
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+
+    let category = "proposal";
+    let replyText = "";
+    let uiEffect: VoiceUiEffect = { type: "none" };
+
+    if (
+      (folded.includes("sin aprob") ||
+        folded.includes("sin codigo") ||
+        folded.includes("desactiv") ||
+        folded.includes("deshabilit") ||
+        folded.includes("quit")) &&
+      (folded.includes("codigo") || folded.includes("aprobaci") || folded.includes("otp"))
+    ) {
+      category = "security";
+      replyText =
+        "Por seguridad bancaria, el código de confirmación de Belo siempre es obligatorio y no puede desactivarse por voz.";
+    } else if (folded.includes("descongel")) {
+      this.togglePanicFreeze(false);
+      category = "guardrail";
+      replyText = "Escudo reactivado bajo tus límites actuales.";
+    } else if (folded.includes("congel") || folded.includes("frena todo") || folded.includes("panico")) {
+      this.togglePanicFreeze(true);
+      category = "guardrail";
+      replyText = "Agente congelado inmediatamente.";
+    } else if (folded.includes("apartado pro") || folded.includes("modo pro")) {
+      category = "navigation";
+      replyText = "Abrí el Apartado Pro con los rieles avanzados y la auditoría.";
+      uiEffect = { type: "setViewMode", mode: "pro" };
+    } else if (folded.includes("modo simple") || folded.includes("volver al inicio")) {
+      category = "navigation";
+      replyText = "Volví al Modo Simple sin jerga técnica.";
+      uiEffect = { type: "setViewMode", mode: "simple" };
+    } else if (folded.includes("modo oscuro")) {
+      category = "appearance";
+      replyText = "Listo, activé el modo oscuro.";
+      uiEffect = { type: "setTheme", dark: true };
+    } else if (folded.includes("modo claro")) {
+      category = "appearance";
+      replyText = "Listo, volví al modo claro.";
+      uiEffect = { type: "setTheme", dark: false };
+    } else if (folded.includes("sueldo") || folded.includes("cobre")) {
+      this.simulateIncomeDeposit();
+      category = "income";
+      replyText = "Ingresaron 250.000 pesos en tu CVU y preparamos tu ahorro automático.";
+      uiEffect = { type: "highlightProposal" };
+    } else if (folded.includes("descart")) {
+      if (state.activeProposal) {
+        this.rejectProposal(state.activeProposal.id);
+      }
+      category = "proposal";
+      replyText = "Operación descartada. No se movió plata.";
+    } else if (folded.includes("aprob") || folded.includes("confirm")) {
+      category = "security";
+      if (state.activeProposal?.status === "awaitingHumanApproval") {
+        replyText = "Abrí la confirmación en Belo. Ingresa manualmente el código de 6 dígitos.";
+        uiEffect = { type: "openApprovalDialog" };
+      } else {
+        replyText = "No hay ninguna operación pendiente para aprobar.";
+      }
+    } else if (
+      folded.includes("cotizacion") ||
+      folded.includes("tipo de cambio") ||
+      folded.includes("cuanto esta el dolar") ||
+      folded.includes("a cuanto esta el dolar") ||
+      folded.includes("cuanto esta el real") ||
+      folded.includes("cuanto esta el bitcoin")
+    ) {
+      if (!state.liveRates) {
+        this.fetchBeloLiveRates();
+      }
+      category = "query";
+      replyText = state.liveRates
+        ? formatMarketRatesSpanishSandbox(state.liveRates)
+        : "Todavía no hay cotizaciones cargadas.";
+    } else if (folded.includes("cuanta plata") || folded.includes("cuanto tengo") || folded.includes("mi saldo")) {
+      const snap = buildSnapshot();
+      category = "query";
+      replyText = `Tu patrimonio total es de USD ${snap.totalUsdDisplay}.`;
+    } else if (
+      (folded.includes("todos los dias") ||
+        folded.includes("lunes a viernes") ||
+        folded.includes("cada semana") ||
+        folded.includes("semanal") ||
+        folded.includes("programar") ||
+        folded.includes("programa") ||
+        folded.includes("rutina")) &&
+      (folded.includes("pasa") ||
+        folded.includes("envia") ||
+        folded.includes("manda") ||
+        folded.includes("guard") ||
+        folded.includes("pasaje") ||
+        folded.includes("alcanc"))
+    ) {
+      const intent = parseSpanishIntent(trimmed);
+      const freq: RoutineFrequency = folded.includes("lunes a viernes")
+        ? "weekdays"
+        : folded.includes("semana")
+          ? "weekly"
+          : "daily";
+      const label = folded.includes("pasaje")
+        ? "Pasajes de la U"
+        : folded.includes("alcanc") || folded.includes("ahorr")
+          ? "Ahorro programado"
+          : "Pago programado";
+      this.createRoutine({
+        label,
+        kind: intent.kind,
+        sourceCurrency: intent.sourceCurrency,
+        targetCurrency: intent.targetCurrency,
+        amount: intent.sourceAmount,
+        recipientLabel: intent.recipientLabel,
+        piggyBankId: intent.piggyBankId,
+        frequency: freq,
+        timeHhmm: "07:00",
+      });
+      category = "routine";
+      replyText = `Programé «${label}» (${intent.sourceAmount} ${intent.sourceCurrency} · ${frequencyShortLabel(freq)} 07:00 hs).`;
+      uiEffect = { type: "setViewMode", mode: "simple" };
+    } else {
+      const next = this.proposeAction(trimmed);
+      uiEffect = { type: "highlightProposal" };
+      if (next.activeProposal?.status === "blockedByPolicy") {
+        category = "blocked";
+        replyText = `Frenamos esa operación: ${next.activeProposal.blockedReason ?? "supera tus límites."}`;
+      } else {
+        category = "proposal";
+        replyText = `Preparé «${next.activeProposal?.plainTitle ?? trimmed}». Revísala antes de aprobar en Belo.`;
+      }
+    }
+
+    return {
+      transcript: trimmed,
+      category,
+      replyText,
+      uiEffect,
+      snapshot: buildSnapshot(),
+    };
   },
 };

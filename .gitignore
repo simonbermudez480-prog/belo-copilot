@@ -13,3 +13,14 @@ src-tauri/target/
 Thumbs.db
 *.log
 *.local
+
+# Mobile build outputs & local signing keys
+*.apk
+*.aab
+*.keystore
+*.jks
+releases/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/app/src/main/jniLibs/

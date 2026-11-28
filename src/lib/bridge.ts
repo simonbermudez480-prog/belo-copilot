@@ -1,9 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ConnectionMode,
+  CreateRoutineRequest,
   DashboardSnapshot,
   OAuthStatus,
+  RoutineTriggerResult,
   RuleUpdateRequest,
+  StructuredActionRequest,
+  VoiceExecutionResult,
+  VoiceSpeechResult,
+  VoiceStatus,
+  VoiceTranscriptionResult,
 } from "@/types/belo";
 import { sandboxEngine } from "@/lib/sandboxEngine";
 
@@ -47,6 +54,15 @@ export const beloBridge = {
     return sandboxEngine.proposeAction(prompt);
   },
 
+  async proposeStructuredAction(
+    req: StructuredActionRequest
+  ): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("propose_structured_action", { req });
+    }
+    return sandboxEngine.proposeStructuredAction(req);
+  },
+
   async approveProposal(
     proposalId: string,
     otpCode: string
@@ -88,10 +104,127 @@ export const beloBridge = {
     return sandboxEngine.startBeloOAuth(allowOperate);
   },
 
+  async finalizePendingBeloOAuth(): Promise<OAuthStatus> {
+    if (isTauriRuntime()) {
+      return invoke<OAuthStatus>("finalize_pending_belo_oauth");
+    }
+    return sandboxEngine.finalizePendingBeloOAuth();
+  },
+
+  async completeBeloOAuthCallback(callbackUrl: string): Promise<OAuthStatus> {
+    if (isTauriRuntime()) {
+      return invoke<OAuthStatus>("complete_belo_oauth_callback", {
+        callbackUrl,
+      });
+    }
+    return sandboxEngine.startBeloOAuth(true);
+  },
+
+  async syncBeloMcpAccount(): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("sync_belo_mcp_account");
+    }
+    return sandboxEngine.syncBeloMcpAccount();
+  },
+
+  async disconnectBeloOAuth(): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("disconnect_belo_oauth");
+    }
+    return sandboxEngine.disconnectBeloOAuth();
+  },
+
+  async fetchBeloLiveRates(): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("fetch_belo_live_rates");
+    }
+    return sandboxEngine.fetchBeloLiveRates();
+  },
+
   async openBeloUrl(url: string): Promise<void> {
     if (isTauriRuntime()) {
       return invoke<void>("open_belo_url", { url });
     }
     window.open(url, "_blank", "noopener,noreferrer");
+  },
+
+  async createRoutine(req: CreateRoutineRequest): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("create_routine", { req });
+    }
+    return sandboxEngine.createRoutine(req);
+  },
+
+  async toggleRoutine(
+    routineId: string,
+    enabled: boolean
+  ): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("toggle_routine", { routineId, enabled });
+    }
+    return sandboxEngine.toggleRoutine(routineId, enabled);
+  },
+
+  async skipRoutineToday(routineId: string): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("skip_routine_today", { routineId });
+    }
+    return sandboxEngine.skipRoutineToday(routineId);
+  },
+
+  async deleteRoutine(routineId: string): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("delete_routine", { routineId });
+    }
+    return sandboxEngine.deleteRoutine(routineId);
+  },
+
+  async triggerRoutine(
+    routineId: string,
+    forceDemo = true
+  ): Promise<RoutineTriggerResult> {
+    if (isTauriRuntime()) {
+      return invoke<RoutineTriggerResult>("trigger_routine", {
+        routineId,
+        forceDemo,
+      });
+    }
+    return sandboxEngine.triggerRoutine(routineId, forceDemo);
+  },
+
+  async getVoiceStatus(): Promise<VoiceStatus> {
+    if (isTauriRuntime()) {
+      return invoke<VoiceStatus>("get_voice_status");
+    }
+    return sandboxEngine.getVoiceStatus();
+  },
+
+  async transcribeVoice(
+    audioBase64: string,
+    mimeType: string
+  ): Promise<VoiceTranscriptionResult> {
+    if (isTauriRuntime()) {
+      return invoke<VoiceTranscriptionResult>("transcribe_voice", {
+        audioBase64,
+        mimeType,
+      });
+    }
+    return sandboxEngine.transcribeVoice(audioBase64, mimeType);
+  },
+
+  async executeVoiceCommand(transcript: string): Promise<VoiceExecutionResult> {
+    if (isTauriRuntime()) {
+      return invoke<VoiceExecutionResult>("execute_voice_command", {
+        transcript,
+      });
+    }
+    return sandboxEngine.executeVoiceCommand(transcript);
+  },
+
+  async synthesizeVoiceReply(text: string): Promise<VoiceSpeechResult> {
+    if (isTauriRuntime()) {
+      return invoke<VoiceSpeechResult>("synthesize_voice_reply", { text });
+    }
+    return sandboxEngine.synthesizeVoiceReply(text);
   },
 };

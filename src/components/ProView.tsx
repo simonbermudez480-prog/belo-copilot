@@ -200,7 +200,7 @@ export function ProView({
           </div>
 
           {/* Recessed MCP Well */}
-          <div className="surface-well space-y-2.5 rounded-xl p-4 text-xs">
+          <div className="surface-well min-w-0 space-y-2.5 rounded-xl p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-foreground">
                 Servidor MCP de Belo
@@ -213,11 +213,11 @@ export function ProView({
                     : "Listo para OAuth PKCE"}
               </Badge>
             </div>
-            <p className="font-mono text-foreground">{oauthStatus.mcpUrl}</p>
-            <p className="text-muted-foreground leading-relaxed">
+            <p className="font-mono text-foreground break-all">{oauthStatus.mcpUrl}</p>
+            <p className="text-muted-foreground leading-relaxed break-words">
               {oauthStatus.note}
             </p>
-            <p className="font-mono text-[11px] text-muted-foreground pt-1">
+            <p className="font-mono text-[11px] text-muted-foreground pt-1 break-words">
               OAuth 2.1 DCR + PKCE S256 | Backoff 429 (3 reintentos) | Scopes:{" "}
               {oauthStatus.grantedScopes.join(", ")}
             </p>

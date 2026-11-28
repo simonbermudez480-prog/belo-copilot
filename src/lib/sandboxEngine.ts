@@ -1,0 +1,1109 @@
+import type {
+  AccountBalance,
+  ActionIntent,
+  ActionProposal,
+  AuditEntry,
+  BeloQuote,
+  ConnectionMode,
+  Contact,
+  Currency,
+  DashboardSnapshot,
+  McpTraceEntry,
+  OAuthStatus,
+  PaymentRail,
+  PiggyBank,
+  PolicyCheckItem,
+  PolicyVerdict,
+  ProposalStatus,
+  RuleSet,
+  RuleUpdateRequest,
+} from "@/types/belo";
+
+const DEMO_OTP = "482910";
+const BELO_MCP_URL = "https://b2b.belo.app/mcp";
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function toFixed2(n: number): string {
+  return round2(n).toFixed(2);
+}
+
+function toUsd(currency: Currency, amount: number): number {
+  switch (currency) {
+    case "USDC":
+    case "USDT":
+      return round2(amount);
+    case "ARS":
+      return round2(amount / 1180);
+    case "BRL":
+      return round2(amount / 5.75);
+    case "BTC":
+      return round2(amount * 92000);
+    case "ETH":
+      return round2(amount * 3100);
+  }
+}
+
+function currencySimpleName(currency: Currency): string {
+  switch (currency) {
+    case "ARS":
+      return "Pesos argentinos";
+    case "USDC":
+      return "Dólares digitales (USDC)";
+    case "USDT":
+      return "Dólares digitales (USDT)";
+    case "BRL":
+      return "Reales para Pix";
+    case "BTC":
+      return "Bitcoin";
+    case "ETH":
+      return "Ethereum";
+  }
+}
+
+function railDisplayName(rail: PaymentRail): string {
+  switch (rail) {
+    case "internalSwap":
+      return "Cambio interno Belo";
+    case "piggyBank":
+      return "Alcancía con rendimiento";
+    case "belotag":
+      return "Transferencia @belotag";
+    case "cvuAlias":
+      return "CVU / CBU / Alias";
+    case "pix":
+      return "Retiro por Pix (Brasil)";
+    case "crypto":
+      return "Red Cripto on-chain";
+  }
+}
+
+function isExternalRail(rail: PaymentRail): boolean {
+  return (
+    rail === "belotag" ||
+    rail === "cvuAlias" ||
+    rail === "pix" ||
+    rail === "crypto"
+  );
+}
+
+function shortId(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+interface SandboxMemory {
+  mode: ConnectionMode;
+  balances: AccountBalance[];
+  piggyBanks: PiggyBank[];
+  contacts: Contact[];
+  rules: RuleSet;
+  activeProposal: ActionProposal | null;
+  auditLog: AuditEntry[];
+  mcpTraces: McpTraceEntry[];
+  executedKeys: Set<string>;
+  oauthStatus: OAuthStatus;
+}
+
+const now = Date.now();
+
+const state: SandboxMemory = {
+  mode: "simulated",
+  balances: [
+    {
+      currency: "ARS",
+      simpleLabel: "Pesos argentinos",
+      helperText: "Para gastos diarios, CVU o pasar a dólares",
+      amount: "485000.00",
+      usdEquivalent: toFixed2(toUsd("ARS", 485000)),
+    },
+    {
+      currency: "USDC",
+      simpleLabel: "Dólares digitales",
+      helperText: "Protege tus ahorros de la inflación (USDC)",
+      amount: "1240.50",
+      usdEquivalent: "1240.50",
+    },
+    {
+      currency: "BRL",
+      simpleLabel: "Reales para Pix",
+      helperText: "Listos para pagar QR y comercios en Brasil",
+      amount: "620.00",
+      usdEquivalent: toFixed2(toUsd("BRL", 620)),
+    },
+  ],
+  piggyBanks: [
+    {
+      id: "pb-tranquilidad",
+      name: "Fondo de tranquilidad",
+      currency: "USDC",
+      balance: "480.00",
+      goal: "1000.00",
+      annualYieldPercent: "4.8",
+      description: "Reserva en dólares digitales que rinde todos los días.",
+    },
+    {
+      id: "pb-brasil",
+      name: "Viaje a Brasil",
+      currency: "USDC",
+      balance: "200.00",
+      goal: "500.00",
+      annualYieldPercent: "4.8",
+      description: "Ahorro apartado para pagar con Pix sin recargos.",
+    },
+  ],
+  contacts: [
+    {
+      id: "ct-sofia",
+      name: "Sofía Méndez",
+      handle: "@sofia",
+      rail: "belotag",
+      trusted: true,
+    },
+    {
+      id: "ct-paulista",
+      name: "Café Paulista",
+      handle: "cafe.paulista@pix.br",
+      rail: "pix",
+      trusted: true,
+    },
+    {
+      id: "ct-alquiler",
+      name: "Alquiler Depto",
+      handle: "alquiler.depto.belo",
+      rail: "cvuAlias",
+      trusted: true,
+    },
+  ],
+  rules: {
+    perTxLimitUsd: "150.00",
+    dailyLimitUsd: "300.00",
+    dailySpentUsd: "0.00",
+    alwaysRequireApproval: true,
+    autoSaveOnIncome: true,
+    autoSavePercent: 20,
+    maxFeePercent: "1.50",
+    trustedContactsOnly: false,
+    panicFrozen: false,
+    allowedRails: ["internalSwap", "piggyBank", "belotag", "cvuAlias", "pix"],
+    allowedCurrencies: ["ARS", "USDC", "BRL"],
+  },
+  activeProposal: null,
+  auditLog: [
+    {
+      id: "aud-init-1",
+      idempotencyKey: "init-seed-001",
+      timestamp: new Date(now - 3 * 3600 * 1000).toISOString(),
+      actionTitle: "Ahorro automático a Fondo de tranquilidad",
+      status: "executed",
+      amountDisplay: "50.00 USDC -> Alcancía",
+      feeDisplay: "Sin comisión (0.00%)",
+      plainExplanation:
+        "Separamos 50.00 dólares digitales a tu alcancía «Fondo de tranquilidad» para que generen rendimiento anual estimado del 4.8%.",
+      ruleSummary: "Regla de ahorro automático (20%) + confirmación con código Belo",
+      approvalMethod: "Código por correo Belo",
+    },
+  ],
+  mcpTraces: [
+    {
+      id: "tr-init-1",
+      timestamp: new Date(now - 12 * 60 * 1000).toISOString(),
+      toolName: "belo_get_balances",
+      mode: "simulated",
+      status: "200 OK",
+      latencyMs: 42,
+      requestSummary: "{}",
+      responseSummary: "ARS 485,000.00 | USDC 1,240.50 | BRL 620.00",
+    },
+    {
+      id: "tr-init-2",
+      timestamp: new Date(now - 12 * 60 * 1000).toISOString(),
+      toolName: "belo_get_piggy_banks",
+      mode: "simulated",
+      status: "200 OK",
+      latencyMs: 38,
+      requestSummary: "{}",
+      responseSummary: "2 alcancías activas (4.8% APR)",
+    },
+  ],
+  executedKeys: new Set<string>(),
+  oauthStatus: {
+    mcpUrl: BELO_MCP_URL,
+    connected: false,
+    clientIdRegistered: false,
+    grantedScopes: ["read"],
+    authorizationUrl: null,
+    note: "En la app Windows (Tauri) el flujo OAuth PKCE se conecta directo a https://b2b.belo.app/mcp.",
+  },
+};
+
+function recalcEquivalents() {
+  state.balances = state.balances.map((b) => ({
+    ...b,
+    usdEquivalent: toFixed2(toUsd(b.currency, Number.parseFloat(b.amount))),
+  }));
+}
+
+function buildSnapshot(): DashboardSnapshot {
+  const accountsUsd = state.balances.reduce(
+    (sum, b) => sum + Number.parseFloat(b.usdEquivalent),
+    0
+  );
+  const piggyUsd = state.piggyBanks.reduce(
+    (sum, p) => sum + toUsd(p.currency, Number.parseFloat(p.balance)),
+    0
+  );
+  return {
+    mode: state.mode,
+    totalUsdDisplay: toFixed2(accountsUsd + piggyUsd),
+    balances: state.balances.map((b) => ({ ...b })),
+    piggyBanks: state.piggyBanks.map((p) => ({ ...p })),
+    contacts: state.contacts.map((c) => ({ ...c })),
+    rules: {
+      ...state.rules,
+      allowedRails: [...state.rules.allowedRails],
+      allowedCurrencies: [...state.rules.allowedCurrencies],
+    },
+    activeProposal: state.activeProposal
+      ? {
+          ...state.activeProposal,
+          intent: { ...state.activeProposal.intent },
+          quote: { ...state.activeProposal.quote },
+          checks: state.activeProposal.checks.map((c) => ({ ...c })),
+        }
+      : null,
+    auditLog: state.auditLog.map((a) => ({ ...a })),
+    mcpTraces: state.mcpTraces.map((t) => ({ ...t })),
+    oauthStatus: {
+      ...state.oauthStatus,
+      grantedScopes: [...state.oauthStatus.grantedScopes],
+    },
+  };
+}
+
+function recordTrace(
+  toolName: string,
+  status: string,
+  latencyMs: number,
+  requestSummary: string,
+  responseSummary: string
+) {
+  state.mcpTraces.unshift({
+    id: `tr-${shortId()}`,
+    timestamp: new Date().toISOString(),
+    toolName,
+    mode: state.mode,
+    status,
+    latencyMs,
+    requestSummary,
+    responseSummary,
+  });
+  if (state.mcpTraces.length > 30) state.mcpTraces.length = 30;
+}
+
+function extractPercent(lower: string): number | null {
+  const tokens = lower.split(/\s+/);
+  for (const tok of tokens) {
+    if (tok.endsWith("%")) {
+      const val = Number.parseFloat(tok.slice(0, -1).replace(",", "."));
+      if (Number.isFinite(val) && val > 0 && val <= 100) return val;
+    }
+  }
+  return null;
+}
+
+function extractNumber(lower: string): number | null {
+  const tokens = lower.split(/\s+/);
+  for (const raw of tokens) {
+    if (raw.endsWith("%")) continue;
+    const cleaned = raw.replace(/^[^0-9.,]+|[^0-9.,]+$/g, "");
+    if (!cleaned) continue;
+    let normalized = cleaned;
+    if (cleaned.includes(".") && !cleaned.includes(",")) {
+      const parts = cleaned.split(".");
+      if (parts.length >= 2 && parts[parts.length - 1].length === 3) {
+        normalized = cleaned.replace(/\./g, "");
+      }
+    } else if (cleaned.includes(",") && !cleaned.includes(".")) {
+      const parts = cleaned.split(",");
+      if (parts.length >= 2 && parts[parts.length - 1].length === 3) {
+        normalized = cleaned.replace(/,/g, "");
+      } else {
+        normalized = cleaned.replace(",", ".");
+      }
+    } else {
+      normalized = cleaned.replace(/,/g, "");
+    }
+    const val = Number.parseFloat(normalized);
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+  return null;
+}
+
+function extractHandle(text: string): string | null {
+  for (const tok of text.split(/\s+/)) {
+    if (tok.startsWith("@") && tok.length > 1) {
+      return tok.replace(/[,.;]+$/, "");
+    }
+  }
+  return null;
+}
+
+function extractAfterKeyword(text: string, keys: string[]): string | null {
+  const lower = text.toLowerCase();
+  for (const key of keys) {
+    const idx = lower.lastIndexOf(key);
+    if (idx !== -1) {
+      const candidate = text.slice(idx + key.length).trim().replace(/\.$/, "");
+      if (candidate.length > 0 && candidate.length <= 48) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function parseSpanishIntent(prompt: string): ActionIntent {
+  const trimmed = prompt.trim();
+  if (!trimmed) {
+    throw new Error(
+      "Escribe qué te gustaría hacer con tu plata (por ejemplo: «Pasá 80.000 pesos a dólares»)."
+    );
+  }
+  const lower = trimmed.toLowerCase();
+  const idempotencyKey = `op-${shortId()}`;
+
+  if (
+    lower.includes("cripto") ||
+    lower.includes("on-chain") ||
+    lower.includes("0x") ||
+    lower.includes("red ")
+  ) {
+    const amount = extractNumber(lower) ?? 40;
+    const recipient =
+      extractAfterKeyword(trimmed, ["a ", "para "]) ?? "0x71C...9A4";
+    return {
+      idempotencyKey,
+      kind: "transferCrypto",
+      rail: "crypto",
+      sourceCurrency: "USDC",
+      targetCurrency: "USDC",
+      sourceAmount: toFixed2(amount),
+      recipientLabel: recipient,
+      piggyBankId: null,
+      originalPrompt: trimmed,
+    };
+  }
+
+  if (
+    lower.includes("pix") ||
+    lower.includes("reales") ||
+    lower.includes("brl") ||
+    lower.includes("brasil")
+  ) {
+    const amount = extractNumber(lower) ?? 120;
+    const srcCurrency: Currency =
+      lower.includes("dólar") || lower.includes("dolar") || lower.includes("usd")
+        ? "USDC"
+        : "BRL";
+    const recipient =
+      extractAfterKeyword(trimmed, ["a ", "para "]) ??
+      "Café Paulista (cafe.paulista@pix.br)";
+    return {
+      idempotencyKey,
+      kind: "withdrawPix",
+      rail: "pix",
+      sourceCurrency: srcCurrency,
+      targetCurrency: "BRL",
+      sourceAmount: toFixed2(amount),
+      recipientLabel: recipient,
+      piggyBankId: null,
+      originalPrompt: trimmed,
+    };
+  }
+
+  if (
+    lower.includes("alcanc") ||
+    lower.includes("ahorr") ||
+    lower.includes("separ") ||
+    lower.includes("apart") ||
+    lower.includes("guardar")
+  ) {
+    const pb =
+      state.piggyBanks.find((p) => lower.includes(p.name.toLowerCase())) ??
+      state.piggyBanks[0];
+    const pct = extractPercent(lower);
+    if (pct !== null) {
+      const ars = Number.parseFloat(
+        state.balances.find((b) => b.currency === "ARS")?.amount ?? "0"
+      );
+      return {
+        idempotencyKey,
+        kind: "fundPiggyBank",
+        rail: "piggyBank",
+        sourceCurrency: "ARS",
+        targetCurrency: "USDC",
+        sourceAmount: toFixed2((ars * pct) / 100),
+        recipientLabel: pb.name,
+        piggyBankId: pb.id,
+        originalPrompt: trimmed,
+      };
+    }
+
+    const amount = extractNumber(lower) ?? 50;
+    const srcCurrency: Currency =
+      lower.includes("peso") || lower.includes("ars") || amount >= 1000
+        ? "ARS"
+        : "USDC";
+    return {
+      idempotencyKey,
+      kind: "fundPiggyBank",
+      rail: "piggyBank",
+      sourceCurrency: srcCurrency,
+      targetCurrency: "USDC",
+      sourceAmount: toFixed2(amount),
+      recipientLabel: pb.name,
+      piggyBankId: pb.id,
+      originalPrompt: trimmed,
+    };
+  }
+
+  if (
+    lower.includes("envi") ||
+    lower.includes("mand") ||
+    lower.includes("transfer") ||
+    lower.includes("pag") ||
+    lower.includes("@") ||
+    lower.includes("cvu") ||
+    lower.includes("cbu") ||
+    lower.includes("alias")
+  ) {
+    const isCvu =
+      lower.includes("cvu") || lower.includes("cbu") || lower.includes("alias");
+    const amount = extractNumber(lower) ?? 25;
+    const srcCurrency: Currency =
+      lower.includes("peso") || lower.includes("ars")
+        ? "ARS"
+        : lower.includes("real") || lower.includes("brl")
+          ? "BRL"
+          : "USDC";
+    const recipient =
+      extractHandle(trimmed) ??
+      extractAfterKeyword(trimmed, ["a ", "para "]) ??
+      (isCvu ? "alquiler.depto.belo" : "@sofia");
+
+    return {
+      idempotencyKey,
+      kind: isCvu ? "transferCvu" : "transferBelotag",
+      rail: isCvu ? "cvuAlias" : "belotag",
+      sourceCurrency: srcCurrency,
+      targetCurrency: srcCurrency,
+      sourceAmount: toFixed2(amount),
+      recipientLabel: recipient,
+      piggyBankId: null,
+      originalPrompt: trimmed,
+    };
+  }
+
+  const amount = extractNumber(lower) ?? 80000;
+  const toPesos = lower.includes("a pesos") || lower.includes("a ars");
+  const srcCur: Currency = toPesos ? "USDC" : "ARS";
+  const dstCur: Currency = toPesos
+    ? "ARS"
+    : lower.includes("a real") || lower.includes("a brl")
+      ? "BRL"
+      : "USDC";
+  return {
+    idempotencyKey,
+    kind: "convertCurrency",
+    rail: "internalSwap",
+    sourceCurrency: srcCur,
+    targetCurrency: dstCur,
+    sourceAmount: toFixed2(amount),
+    recipientLabel: `Cuenta ${currencySimpleName(dstCur)}`,
+    piggyBankId: null,
+    originalPrompt: trimmed,
+  };
+}
+
+function createQuote(intent: ActionIntent): BeloQuote {
+  const srcAmt = Number.parseFloat(intent.sourceAmount);
+  let targetAmt = srcAmt;
+  let rateLabel = `1 ${intent.sourceCurrency} = 1 ${intent.targetCurrency}`;
+  let rateDisplay = "1.000000";
+
+  if (intent.sourceCurrency !== intent.targetCurrency) {
+    const usdVal = toUsd(intent.sourceCurrency, srcAmt);
+    if (intent.targetCurrency === "USDC" || intent.targetCurrency === "USDT") {
+      targetAmt = usdVal;
+    } else if (intent.targetCurrency === "ARS") {
+      targetAmt = round2(usdVal * 1180);
+    } else if (intent.targetCurrency === "BRL") {
+      targetAmt = round2(usdVal * 5.75);
+    } else if (intent.targetCurrency === "BTC") {
+      targetAmt = usdVal / 92000;
+    } else if (intent.targetCurrency === "ETH") {
+      targetAmt = usdVal / 3100;
+    }
+    const rate = srcAmt > 0 ? targetAmt / srcAmt : 0;
+    rateDisplay = rate.toFixed(6);
+    if (
+      (intent.sourceCurrency === "ARS" && intent.targetCurrency === "USDC") ||
+      (intent.sourceCurrency === "USDC" && intent.targetCurrency === "ARS")
+    ) {
+      rateLabel = "1 dólar digital = 1,180 ARS";
+    } else if (
+      (intent.sourceCurrency === "USDC" && intent.targetCurrency === "BRL") ||
+      (intent.sourceCurrency === "BRL" && intent.targetCurrency === "USDC")
+    ) {
+      rateLabel = "1 dólar digital = 5.75 BRL";
+    } else {
+      rateLabel = `1 ${intent.sourceCurrency} = ${rate.toFixed(4)} ${intent.targetCurrency}`;
+    }
+  }
+
+  const feePct =
+    intent.rail === "internalSwap"
+      ? 0.35
+      : intent.rail === "pix"
+        ? 0.5
+        : intent.rail === "crypto"
+          ? 0.4
+          : 0.0;
+
+  const feeSrc = round2((srcAmt * feePct) / 100);
+  const usdEq = toUsd(intent.sourceCurrency, srcAmt);
+  const quoteId = `q-${shortId()}`;
+
+  recordTrace(
+    "belo_create_quote",
+    "200 OK",
+    58,
+    `${toFixed2(srcAmt)} ${intent.sourceCurrency} -> ${intent.targetCurrency} via ${railDisplayName(intent.rail)}`,
+    `quoteId=${quoteId} | recibe ${toFixed2(targetAmt)} ${intent.targetCurrency} | fee ${feePct.toFixed(2)}%`
+  );
+
+  return {
+    quoteId,
+    sourceCurrency: intent.sourceCurrency,
+    targetCurrency: intent.targetCurrency,
+    sourceAmount: toFixed2(srcAmt),
+    targetAmount: toFixed2(targetAmt),
+    usdEquivalent: toFixed2(usdEq),
+    exchangeRateDisplay: rateDisplay,
+    rateLabel,
+    feeAmountSource: toFixed2(feeSrc),
+    feePercent: toFixed2(feePct),
+    approvalUrl: `https://app.belo.app/approve/${quoteId}`,
+    expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    demoOtpCode: DEMO_OTP,
+  };
+}
+
+function evaluatePolicy(
+  intent: ActionIntent,
+  quote: BeloQuote
+): { verdict: PolicyVerdict; checks: PolicyCheckItem[]; blockedReason: string | null } {
+  const checks: PolicyCheckItem[] = [];
+  let firstBlock: string | null = null;
+
+  const record = (code: string, label: string, passed: boolean, detail: string) => {
+    if (!passed && firstBlock === null) firstBlock = detail;
+    checks.push({ code, label, passed, detail });
+  };
+
+  const srcAmt = Number.parseFloat(intent.sourceAmount);
+  const tgtAmt = Number.parseFloat(quote.targetAmount);
+  const feeSrc = Number.parseFloat(quote.feeAmountSource);
+  const usdEq = Number.parseFloat(quote.usdEquivalent);
+  const feePct = Number.parseFloat(quote.feePercent);
+  const perTxLimit = Number.parseFloat(state.rules.perTxLimitUsd);
+  const dailyLimit = Number.parseFloat(state.rules.dailyLimitUsd);
+  const dailySpent = Number.parseFloat(state.rules.dailySpentUsd);
+  const maxFee = Number.parseFloat(state.rules.maxFeePercent);
+
+  record(
+    "PANIC_FREEZE",
+    "Agente activo (sin bloqueo de pánico)",
+    !state.rules.panicFrozen,
+    !state.rules.panicFrozen
+      ? "El escudo permite preparar propuestas."
+      : "Activaste el botón de pánico: el agente tiene congelado todo movimiento de plata."
+  );
+
+  const positive = srcAmt > 0 && tgtAmt > 0;
+  record(
+    "POSITIVE_AMOUNT",
+    "Monto válido mayor a cero",
+    positive,
+    positive
+      ? `Monto exacto validado: ${toFixed2(srcAmt)} ${intent.sourceCurrency}`
+      : "El monto debe ser mayor a cero para operar."
+  );
+
+  const notDup = !state.executedKeys.has(intent.idempotencyKey);
+  record(
+    "IDEMPOTENCY",
+    "Protección anti-duplicados (idempotencia)",
+    notDup,
+    notDup
+      ? `Clave única verificada (${intent.idempotencyKey}).`
+      : "Esta operación ya fue ejecutada anteriormente; se bloquea para evitar doble cobro."
+  );
+
+  const available = Number.parseFloat(
+    state.balances.find((b) => b.currency === intent.sourceCurrency)?.amount ?? "0"
+  );
+  const totalNeeded = round2(srcAmt + feeSrc);
+  const hasBal = available >= totalNeeded;
+  record(
+    "SUFFICIENT_BALANCE",
+    "Saldo disponible suficiente",
+    hasBal,
+    hasBal
+      ? `Disponible: ${toFixed2(available)} ${intent.sourceCurrency} (requerido con comisión: ${toFixed2(totalNeeded)} ${intent.sourceCurrency}).`
+      : `Saldo insuficiente en ${currencySimpleName(intent.sourceCurrency)}: tienes ${toFixed2(available)} y necesitas ${toFixed2(totalNeeded)} (incluyendo comisión).`
+  );
+
+  const currenciesOk =
+    state.rules.allowedCurrencies.includes(intent.sourceCurrency) &&
+    state.rules.allowedCurrencies.includes(intent.targetCurrency);
+  record(
+    "ALLOWED_CURRENCY",
+    "Monedas autorizadas en tus reglas",
+    currenciesOk,
+    currenciesOk
+      ? `${intent.sourceCurrency} -> ${intent.targetCurrency} habilitado.`
+      : `La moneda ${intent.sourceCurrency} o ${intent.targetCurrency} no está habilitada en tus reglas actuales (puedes activarla en Apartado Pro).`
+  );
+
+  const railOk = state.rules.allowedRails.includes(intent.rail);
+  record(
+    "ALLOWED_RAIL",
+    "Medio / riel de pago permitido",
+    railOk,
+    railOk
+      ? `Riel autorizado: ${railDisplayName(intent.rail)}.`
+      : `El medio «${railDisplayName(intent.rail)}» está desactivado por seguridad para evitar errores. Puedes habilitarlo en Apartado Pro.`
+  );
+
+  let trustedOk = true;
+  if (isExternalRail(intent.rail) && state.rules.trustedContactsOnly) {
+    const needle = intent.recipientLabel.toLowerCase();
+    trustedOk = state.contacts.some(
+      (c) =>
+        c.trusted &&
+        (needle.includes(c.handle.toLowerCase()) ||
+          needle.includes(c.name.toLowerCase()))
+    );
+  }
+  record(
+    "TRUSTED_CONTACT",
+    "Verificación de destinatario de confianza",
+    trustedOk,
+    trustedOk
+      ? state.rules.trustedContactsOnly && isExternalRail(intent.rail)
+        ? `Destinatario verificado en tu agenda segura (${intent.recipientLabel}).`
+        : "Destinatario permitido por tu configuración."
+      : `«${intent.recipientLabel}» no figura en tus contactos de confianza y activaste la regla de solo contactos seguros.`
+  );
+
+  const withinTx = usdEq <= perTxLimit;
+  record(
+    "PER_TX_LIMIT",
+    "Dentro del tope por operación",
+    withinTx,
+    withinTx
+      ? `Equivale a USD ${toFixed2(usdEq)} (tu máximo por operación es USD ${toFixed2(perTxLimit)}).`
+      : `La operación equivale a USD ${toFixed2(usdEq)} y supera tu límite por operación de USD ${toFixed2(perTxLimit)}.`
+  );
+
+  const projectedDaily = round2(dailySpent + usdEq);
+  const withinDaily = projectedDaily <= dailyLimit;
+  record(
+    "DAILY_LIMIT",
+    "Dentro del presupuesto diario",
+    withinDaily,
+    withinDaily
+      ? `Acumulado hoy con esta operación: USD ${toFixed2(projectedDaily)} de USD ${toFixed2(dailyLimit)}.`
+      : `Con esta operación llevarías USD ${toFixed2(projectedDaily)} hoy, superando tu tope diario de USD ${toFixed2(dailyLimit)}.`
+  );
+
+  const feeOk = feePct <= maxFee;
+  record(
+    "FEE_CEILING",
+    "Comisión transparente dentro de lo permitido",
+    feeOk,
+    feeOk
+      ? `Comisión de ${toFixed2(feePct)}% (tu techo permitido es ${toFixed2(maxFee)}%).`
+      : `La comisión (${toFixed2(feePct)}%) supera el máximo permitido (${toFixed2(maxFee)}%).`
+  );
+
+  record(
+    "HUMAN_APPROVAL_GATE",
+    "Control humano obligatorio (código Belo)",
+    true,
+    "Siempre requiere tu confirmación explícita con el enlace y código de Belo antes de mover plata."
+  );
+
+  return {
+    verdict: firstBlock !== null ? "blocked" : "needsHumanApproval",
+    checks,
+    blockedReason: firstBlock,
+  };
+}
+
+function buildExplanation(
+  intent: ActionIntent,
+  quote: BeloQuote,
+  blockedReason: string | null
+): { title: string; explanation: string } {
+  let title = "";
+  switch (intent.kind) {
+    case "convertCurrency":
+      title = `Pasar ${quote.sourceAmount} ${quote.sourceCurrency} a ${currencySimpleName(quote.targetCurrency)}`;
+      break;
+    case "fundPiggyBank":
+      title = `Guardar en alcancía «${intent.recipientLabel}»`;
+      break;
+    case "transferBelotag":
+      title = `Enviar ${quote.sourceAmount} ${quote.sourceCurrency} a ${intent.recipientLabel}`;
+      break;
+    case "transferCvu":
+      title = `Transferir a alias/CVU ${intent.recipientLabel}`;
+      break;
+    case "withdrawPix":
+      title = `Pagar ${quote.targetAmount} BRL por Pix a ${intent.recipientLabel}`;
+      break;
+    case "transferCrypto":
+      title = `Envío por red cripto a ${intent.recipientLabel}`;
+      break;
+    case "simulateSalaryDeposit":
+      title = "Ahorro automático tras ingreso";
+      break;
+  }
+
+  if (blockedReason) {
+    const lowered = blockedReason.charAt(0).toLowerCase() + blockedReason.slice(1);
+    return {
+      title,
+      explanation: `Frenamos esta operación antes de cotizarla en Belo porque ${lowered}`,
+    };
+  }
+
+  const feeText =
+    Number.parseFloat(quote.feePercent) === 0
+      ? "sin comisión (0%)"
+      : `con una comisión clara de ${quote.feeAmountSource} ${quote.sourceCurrency} (${quote.feePercent}%)`;
+
+  if (intent.kind === "convertCurrency") {
+    return {
+      title,
+      explanation: `Cambias ${quote.sourceAmount} ${quote.sourceCurrency} a ${quote.targetAmount} ${quote.targetCurrency} (${quote.rateLabel}), ${feeText}. Tu plata queda protegida dentro de tu cuenta y recién se ejecuta cuando confirmes el código de Belo.`,
+    };
+  }
+  if (intent.kind === "fundPiggyBank") {
+    return {
+      title,
+      explanation: `Apartamos ${quote.sourceAmount} ${quote.sourceCurrency} y los guardamos como ${quote.targetAmount} ${quote.targetCurrency} en tu alcancía «${intent.recipientLabel}», ${feeText}. Allí empiezan a rendir ~4.8% anual hasta que decidas usarlos.`,
+    };
+  }
+  if (intent.kind === "withdrawPix") {
+    return {
+      title,
+      explanation: `Se debitan ${quote.sourceAmount} ${quote.sourceCurrency} (${feeText}) para acreditar ${quote.targetAmount} reales vía Pix a «${intent.recipientLabel}». Cumple tus límites y espera tu código por correo.`,
+    };
+  }
+  return {
+    title,
+    explanation: `Enviamos ${quote.sourceAmount} ${quote.sourceCurrency} a «${intent.recipientLabel}» ${feeText}, dentro de tu tope por operación y diario. Nada se mueve sin tu aprobación en Belo.`,
+  };
+}
+
+export const sandboxEngine = {
+  getDashboardState(): DashboardSnapshot {
+    return buildSnapshot();
+  },
+
+  updateRules(patch: RuleUpdateRequest): DashboardSnapshot {
+    if (patch.perTxLimitUsd !== undefined) {
+      const n = Number.parseFloat(patch.perTxLimitUsd);
+      if (!Number.isFinite(n) || n <= 0) throw new Error("Tope por operación inválido.");
+      state.rules.perTxLimitUsd = toFixed2(n);
+    }
+    if (patch.dailyLimitUsd !== undefined) {
+      const n = Number.parseFloat(patch.dailyLimitUsd);
+      if (!Number.isFinite(n) || n <= 0) throw new Error("Límite diario inválido.");
+      state.rules.dailyLimitUsd = toFixed2(n);
+    }
+    if (patch.maxFeePercent !== undefined) {
+      const n = Number.parseFloat(patch.maxFeePercent);
+      if (!Number.isFinite(n) || n < 0 || n > 10)
+        throw new Error("La comisión máxima debe estar entre 0% y 10%.");
+      state.rules.maxFeePercent = toFixed2(n);
+    }
+    if (patch.alwaysRequireApproval !== undefined)
+      state.rules.alwaysRequireApproval = patch.alwaysRequireApproval;
+    if (patch.autoSaveOnIncome !== undefined)
+      state.rules.autoSaveOnIncome = patch.autoSaveOnIncome;
+    if (patch.autoSavePercent !== undefined)
+      state.rules.autoSavePercent = Math.min(80, Math.max(5, patch.autoSavePercent));
+    if (patch.trustedContactsOnly !== undefined)
+      state.rules.trustedContactsOnly = patch.trustedContactsOnly;
+    if (patch.panicFrozen !== undefined) state.rules.panicFrozen = patch.panicFrozen;
+    if (patch.allowedRails !== undefined) state.rules.allowedRails = [...patch.allowedRails];
+    if (patch.allowedCurrencies !== undefined)
+      state.rules.allowedCurrencies = [...patch.allowedCurrencies];
+    return buildSnapshot();
+  },
+
+  togglePanicFreeze(frozen: boolean): DashboardSnapshot {
+    state.rules.panicFrozen = frozen;
+    recordTrace(
+      "belo_policy_guard",
+      frozen ? "FROZEN" : "ACTIVE",
+      4,
+      `panic_frozen=${frozen}`,
+      frozen
+        ? "Todas las operaciones del agente quedaron congeladas."
+        : "Escudo reactivado bajo tus límites."
+    );
+    return buildSnapshot();
+  },
+
+  proposeAction(prompt: string): DashboardSnapshot {
+    const intent = parseSpanishIntent(prompt);
+    const quote = createQuote(intent);
+    const ev = evaluatePolicy(intent, quote);
+    const status: ProposalStatus =
+      ev.verdict === "needsHumanApproval"
+        ? "awaitingHumanApproval"
+        : "blockedByPolicy";
+    const { title, explanation } = buildExplanation(intent, quote, ev.blockedReason);
+
+    const proposal: ActionProposal = {
+      id: `prop-${shortId()}`,
+      intent,
+      quote,
+      verdict: ev.verdict,
+      status,
+      checks: ev.checks,
+      blockedReason: ev.blockedReason,
+      plainTitle: title,
+      plainExplanation: explanation,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (status === "blockedByPolicy" && ev.blockedReason) {
+      state.auditLog.unshift({
+        id: `aud-${shortId()}`,
+        idempotencyKey: intent.idempotencyKey,
+        timestamp: new Date().toISOString(),
+        actionTitle: title,
+        status: "blockedByPolicy",
+        amountDisplay: `${quote.sourceAmount} ${quote.sourceCurrency} (${railDisplayName(intent.rail)})`,
+        feeDisplay: "$0 ejecutado",
+        plainExplanation: ev.blockedReason,
+        ruleSummary: "Detenido automáticamente por el escudo de reglas",
+        approvalMethod: "Sin ejecución (0 fondos movidos)",
+      });
+    }
+
+    state.activeProposal = proposal;
+    return buildSnapshot();
+  },
+
+  approveProposal(proposalId: string, otpCode: string): DashboardSnapshot {
+    const prop = state.activeProposal;
+    if (!prop || prop.id !== proposalId) {
+      throw new Error("No hay ninguna operación pendiente con ese identificador.");
+    }
+    if (prop.status !== "awaitingHumanApproval") {
+      throw new Error("Esta propuesta está bloqueada o ya fue procesada.");
+    }
+    const cleaned = otpCode.trim();
+    if (!/^\d{6}$/.test(cleaned)) {
+      throw new Error("Ingresa el código de 6 dígitos enviado por Belo.");
+    }
+    if (state.mode === "simulated" && cleaned !== prop.quote.demoOtpCode) {
+      throw new Error(
+        `Código incorrecto. En Modo Demo el código simulado de Belo es ${prop.quote.demoOtpCode}.`
+      );
+    }
+    if (Date.now() > new Date(prop.quote.expiresAt).getTime()) {
+      throw new Error("La cotización de 15 minutos venció. Pide una cotización nueva.");
+    }
+    if (state.executedKeys.has(prop.intent.idempotencyKey)) {
+      throw new Error("Operación duplicada bloqueada por idempotencia.");
+    }
+
+    const srcAmt = Number.parseFloat(prop.quote.sourceAmount);
+    const feeAmt = Number.parseFloat(prop.quote.feeAmountSource);
+    const tgtAmt = Number.parseFloat(prop.quote.targetAmount);
+    const totalDebit = round2(srcAmt + feeAmt);
+
+    const srcBal = state.balances.find(
+      (b) => b.currency === prop.intent.sourceCurrency
+    );
+    if (!srcBal || Number.parseFloat(srcBal.amount) < totalDebit) {
+      throw new Error("Saldo insuficiente al confirmar la operación.");
+    }
+    srcBal.amount = toFixed2(Number.parseFloat(srcBal.amount) - totalDebit);
+
+    if (prop.intent.kind === "convertCurrency") {
+      const dstBal = state.balances.find(
+        (b) => b.currency === prop.intent.targetCurrency
+      );
+      if (dstBal) {
+        dstBal.amount = toFixed2(Number.parseFloat(dstBal.amount) + tgtAmt);
+      } else {
+        state.balances.push({
+          currency: prop.intent.targetCurrency,
+          simpleLabel: currencySimpleName(prop.intent.targetCurrency),
+          helperText: "Cuenta habilitada",
+          amount: toFixed2(tgtAmt),
+          usdEquivalent: toFixed2(toUsd(prop.intent.targetCurrency, tgtAmt)),
+        });
+      }
+    } else if (prop.intent.kind === "fundPiggyBank") {
+      const pb =
+        state.piggyBanks.find((p) => p.id === prop.intent.piggyBankId) ??
+        state.piggyBanks[0];
+      pb.balance = toFixed2(Number.parseFloat(pb.balance) + tgtAmt);
+    }
+
+    recalcEquivalents();
+    state.rules.dailySpentUsd = toFixed2(
+      Number.parseFloat(state.rules.dailySpentUsd) +
+        Number.parseFloat(prop.quote.usdEquivalent)
+    );
+    state.executedKeys.add(prop.intent.idempotencyKey);
+
+    recordTrace(
+      "belo_confirm_approval",
+      "200 OK",
+      88,
+      `quoteId=${prop.quote.quoteId} otp=******`,
+      `Ejecutado: -${toFixed2(totalDebit)} ${prop.quote.sourceCurrency} | +${prop.quote.targetAmount} ${prop.quote.targetCurrency}`
+    );
+
+    const amountDisplay =
+      prop.quote.sourceCurrency === prop.quote.targetCurrency
+        ? `${prop.quote.sourceAmount} ${prop.quote.sourceCurrency} -> ${prop.intent.recipientLabel}`
+        : `${prop.quote.sourceAmount} ${prop.quote.sourceCurrency} -> ${prop.quote.targetAmount} ${prop.quote.targetCurrency}`;
+
+    const feeDisplay =
+      Number.parseFloat(prop.quote.feePercent) === 0
+        ? "Sin comisión (0.00%)"
+        : `${prop.quote.feeAmountSource} ${prop.quote.sourceCurrency} (${prop.quote.feePercent}%)`;
+
+    state.auditLog.unshift({
+      id: `aud-${shortId()}`,
+      idempotencyKey: prop.intent.idempotencyKey,
+      timestamp: new Date().toISOString(),
+      actionTitle: prop.plainTitle,
+      status: "executed",
+      amountDisplay,
+      feeDisplay,
+      plainExplanation: prop.plainExplanation,
+      ruleSummary: `Reglas OK (USD ${prop.quote.usdEquivalent} / límite USD ${state.rules.perTxLimitUsd})`,
+      approvalMethod: "Link Belo + código OTP verificado",
+    });
+
+    state.activeProposal = { ...prop, status: "executed" };
+    return buildSnapshot();
+  },
+
+  rejectProposal(proposalId: string): DashboardSnapshot {
+    const prop = state.activeProposal;
+    if (prop && prop.id === proposalId && prop.status === "awaitingHumanApproval") {
+      state.auditLog.unshift({
+        id: `aud-${shortId()}`,
+        idempotencyKey: prop.intent.idempotencyKey,
+        timestamp: new Date().toISOString(),
+        actionTitle: prop.plainTitle,
+        status: "rejectedByUser",
+        amountDisplay: `${prop.quote.sourceAmount} ${prop.quote.sourceCurrency} (${railDisplayName(prop.intent.rail)})`,
+        feeDisplay: "$0 ejecutado",
+        plainExplanation:
+          "Decidiste descartar esta operación antes de aprobarla en Belo. No se movió plata.",
+        ruleSummary: "Cancelado manualmente por la persona",
+        approvalMethod: "Sin ejecución (0 fondos movidos)",
+      });
+    }
+    state.activeProposal = null;
+    return buildSnapshot();
+  },
+
+  simulateIncomeDeposit(): DashboardSnapshot {
+    const depositArs = 250000;
+    const arsBal = state.balances.find((b) => b.currency === "ARS");
+    if (arsBal) {
+      arsBal.amount = toFixed2(Number.parseFloat(arsBal.amount) + depositArs);
+    }
+    recalcEquivalents();
+
+    recordTrace(
+      "belo_incoming_cvu_event",
+      "200 OK",
+      29,
+      "event=deposit_received currency=ARS",
+      "+250,000.00 ARS acreditados en tu CVU"
+    );
+
+    if (state.rules.autoSaveOnIncome) {
+      const saveArs = round2((depositArs * state.rules.autoSavePercent) / 100);
+      const pb = state.piggyBanks[0];
+      const intent: ActionIntent = {
+        idempotencyKey: `autosave-${shortId()}`,
+        kind: "fundPiggyBank",
+        rail: "piggyBank",
+        sourceCurrency: "ARS",
+        targetCurrency: "USDC",
+        sourceAmount: toFixed2(saveArs),
+        recipientLabel: pb.name,
+        piggyBankId: pb.id,
+        originalPrompt: `Regla automática: separar ${state.rules.autoSavePercent}% del sueldo recibido`,
+      };
+      const quote = createQuote(intent);
+      const ev = evaluatePolicy(intent, quote);
+      const status: ProposalStatus =
+        ev.verdict === "needsHumanApproval"
+          ? "awaitingHumanApproval"
+          : "blockedByPolicy";
+      const { title, explanation } = buildExplanation(intent, quote, ev.blockedReason);
+      state.activeProposal = {
+        id: `prop-${shortId()}`,
+        intent,
+        quote,
+        verdict: ev.verdict,
+        status,
+        checks: ev.checks,
+        blockedReason: ev.blockedReason,
+        plainTitle: title,
+        plainExplanation: explanation,
+        createdAt: new Date().toISOString(),
+      };
+    }
+
+    return buildSnapshot();
+  },
+
+  setConnectionMode(mode: ConnectionMode): DashboardSnapshot {
+    state.mode = mode;
+    return buildSnapshot();
+  },
+
+  startBeloOAuth(allowOperate: boolean): OAuthStatus {
+    state.oauthStatus = {
+      mcpUrl: BELO_MCP_URL,
+      connected: false,
+      clientIdRegistered: true,
+      grantedScopes: allowOperate ? ["read", "operate"] : ["read"],
+      authorizationUrl: "https://b2b.belo.app/mcp",
+      note: "Estás viendo la vista previa web. En la app de Windows (Tauri v2), el backend Rust ejecuta el registro dinámico OAuth 2.1 + PKCE local contra https://b2b.belo.app/mcp.",
+    };
+    return { ...state.oauthStatus, grantedScopes: [...state.oauthStatus.grantedScopes] };
+  },
+};

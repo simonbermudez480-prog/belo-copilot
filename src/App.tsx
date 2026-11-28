@@ -20,6 +20,8 @@ import type {
   ConnectionMode,
   CreateRoutineRequest,
   DashboardSnapshot,
+  LocalMcpCredentials,
+  LocalMcpScope,
   RuleUpdateRequest,
   StructuredActionRequest,
   VoiceExecutionResult,
@@ -519,6 +521,38 @@ export function App() {
     }
   }, []);
 
+  const handleToggleLocalMcp = async (enabled: boolean) => {
+    await runAction(
+      () =>
+        enabled
+          ? beloBridge.startLocalMcpServer()
+          : beloBridge.stopLocalMcpServer(),
+      enabled
+        ? "Servidor MCP de belo Copilot encendido en 127.0.0.1:43822."
+        : "Servidor MCP de belo Copilot detenido."
+    );
+  };
+
+  const handleSetLocalMcpScope = async (scope: LocalMcpScope) => {
+    await runAction(
+      () => beloBridge.setLocalMcpScope(scope),
+      scope === "readOnly"
+        ? "MCP local restringido a Solo lectura."
+        : "MCP local habilitado para Lectura + Proponer (OTP siempre obligatorio)."
+    );
+  };
+
+  const handleRotateLocalMcpToken = async () => {
+    await runAction(
+      () => beloBridge.rotateLocalMcpToken(),
+      "Token Bearer del MCP local rotado. El token anterior dejó de funcionar."
+    );
+  };
+
+  const handleGetLocalMcpCredentials = useCallback(async (): Promise<LocalMcpCredentials> => {
+    return beloBridge.getLocalMcpCredentials();
+  }, []);
+
   const handleDisconnectBelo = async () => {
     setBusy(true);
     setConnectError(null);
@@ -815,6 +849,16 @@ export function App() {
             <ProView
               snapshot={snapshot}
               onUpdateRules={handleUpdateRules}
+              onToggleLocalMcp={(enabled) => {
+                void handleToggleLocalMcp(enabled);
+              }}
+              onSetLocalMcpScope={(scope) => {
+                void handleSetLocalMcpScope(scope);
+              }}
+              onRotateLocalMcpToken={() => {
+                void handleRotateLocalMcpToken();
+              }}
+              onGetLocalMcpCredentials={handleGetLocalMcpCredentials}
               onOpenConnect={() => {
                 stopSpeaking();
                 setConnectError(null);

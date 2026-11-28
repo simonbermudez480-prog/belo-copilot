@@ -50,11 +50,12 @@ React 19 + Tailwind v4 + shadcn/ui (WebView2 / Android / iOS / Navegador)
         │  Comandos IPC tipados y acotados (bridge.ts)
         ▼
 Núcleo Rust en Tauri v2 (crate staticlib + cdylib + rlib en src-tauri/src/)
-  ├── agent.rs     ── Intérprete en español hablado/escrito (UTF-8 seguro) + explicador
-  ├── voice.rs     ── Proxy seguro BuildSol STT/TTS (.env local) + router de comandos de voz
-  ├── policy.rs    ── Guardián determinístico de 11 reglas + aritmética rust_decimal
-  ├── belo_mcp.rs  ── BeloSimulatedStore + BeloMcpLiveClient (OAuth PKCE / deep link móvil)
-  └── lib.rs       ── #[cfg_attr(mobile, tauri::mobile_entry_point)] + validador *.belo.app
+  ├── agent.rs      ── Intérprete en español hablado/escrito (UTF-8 seguro) + explicador
+  ├── voice.rs      ── Proxy seguro BuildSol STT/TTS (.env local) + router de comandos de voz
+  ├── policy.rs     ── Guardián determinístico de 11 reglas + aritmética rust_decimal
+  ├── belo_mcp.rs   ── BeloSimulatedStore (Demo/Live aislado) + BeloMcpLiveClient (OAuth PKCE / tasas en vivo)
+  ├── mcp_server.rs ── Firewall MCP oficial (HTTP 127.0.0.1:43822/mcp, 14 tools, 4 recursos, 2 prompts)
+  └── lib.rs        ── #[cfg_attr(mobile, tauri::mobile_entry_point)] + validador *.belo.app
 ```
 
 > **Listo para móvil (Android e iOS):** El mismo núcleo Rust (`cdylib` / `staticlib`) y la UI adaptada con `safe-area-inset` están preparados para **Tauri v2 Mobile** (`minSdkVersion: 24`, iOS `15.0`, OAuth deep link `belocopilot://oauth/callback`) o para embeberse dentro de la app nativa de Belo mediante **UniFFI**. Ver guía completa en [MOBILE.md](MOBILE.md).
@@ -91,7 +92,7 @@ npm run dev
 
 ### 4. Pruebas y auditoría estática
 ```bash
-# 36 pruebas unitarias de reglas, precisión decimal, flujo Mover plata, rutinas programadas, aislamiento Belo MCP Real / Demo, parsing SSE/balances y api.belo.app/public/price, persistencia de sesión, voz sin bypass y consultas FX, OAuth loopback/CSRF, UTF-8 y allowlist URL
+# 38 pruebas unitarias: reglas, precisión decimal, Mover plata, rutinas, aislamiento Belo MCP Real / Demo, parsing SSE/balances y api.belo.app/public/price, persistencia de sesión, Servidor MCP local HTTP/JSON-RPC (14 tools, 401 y no-bypass), voz sin bypass y consultas FX, OAuth loopback/CSRF, UTF-8 y allowlist URL
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # Linter estricto sin warnings
@@ -105,7 +106,32 @@ npm run build
 
 ## Cómo conectar tu cuenta real de Belo (Hackathon)
 1. Asegúrate de tener cuenta verificada en Belo y tu mail habilitado para el hackathon.
-2. En la app nativa de escritorio (`npm run tauri dev`) o Android (`releases/belo-copilot-arm64.apk`, `16.86 MB` / `17676570 bytes`), haz clic en **Modo Demo → Cambiar** (o **Conexión Belo MCP** en **Apartado Pro**).
+2. En la app nativa de escritorio (`npm run tauri dev`) o Android (`releases/belo-copilot-arm64.apk`, `17.35 MB` / `18196762 bytes`), haz clic en **Modo Demo → Cambiar** (o **Conexión Belo MCP** en **Apartado Pro**).
 3. Selecciona **Belo MCP Real**, marca si deseas habilitar permisos de operación además de consulta, y pulsa **Preparar conexión OAuth con Belo**.
 4. Haz clic en **Abrir login Belo** para iniciar sesión en `bifrost.belo.app`; el callback local (`127.0.0.1:43821`) completará el intercambio PKCE y sincronizará tus saldos reales + cotizaciones en vivo automáticamente.
 5. Tu sesión queda guardada de forma segura (`belo_mcp_session.json` dentro de `app_data_dir`) para próximos reinicios; puedes actualizar saldos con **Sincronizar**, consultar tasas reales con `$0` desde **Cotizaciones de Belo** / voz, o cerrar la sesión con **Desconectar**.
+
+---
+
+## Servidor MCP oficial de belo Copilot (para cualquier IA externa)
+
+Además de consumir el MCP de Belo, **belo Copilot** actúa como un **Firewall Agéntico** (*MCP-over-MCP*) exponiendo un servidor HTTP Streamable JSON-RPC 2.0 en `http://127.0.0.1:43822/mcp` protegido por Bearer token (`bc_mcp_*`) comparado en tiempo constante.
+
+1. Abre **Apartado Pro → Servidor MCP de belo Copilot (para IAs externas)** y activa el interruptor.
+2. Elige el alcance (**Solo lectura + simulaciones** o **Lectura + Proponer (OTP obligatorio)**) y pulsa **Copiar config JSON**.
+3. Pega la configuración en Claude Desktop, Cursor u otro cliente MCP compatible:
+```json
+{
+  "mcpServers": {
+    "belo-copilot": {
+      "type": "http",
+      "url": "http://127.0.0.1:43822/mcp",
+      "headers": {
+        "Authorization": "Bearer <TOKEN_ROTATIVO_DESDE_APARTADO_PRO>"
+      }
+    }
+  }
+}
+```
+4. **Capacidades expuestas:** 14 herramientas (`get_belo_balances`, `get_belo_live_rates`, `get_spending_rules`, `list_piggy_banks`, `list_scheduled_routines`, `search_trusted_contacts`, `get_audit_log`, `convert_amount_preview`, `simulate_policy_check`, `forecast_routines_cashflow`, `propose_money_movement`, `propose_scheduled_routine`, `get_proposal_status`, `trigger_panic_freeze`), 4 recursos (`belo://rules/current`, `belo://rates/live`, `belo://routines/active`, `belo://audit/recent`) y 2 prompts (`plan_monthly_savings`, `check_brazil_pix_budget`).
+5. **Frontera inviolable (Plano del Agente vs. Plano Humano):** las IAs externas **nunca** pueden aprobar OTP, subir límites diarios, habilitar red cripto on-chain ni descongelar el escudo de pánico.

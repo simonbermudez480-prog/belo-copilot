@@ -4,8 +4,8 @@
 | Criterio | Peso | Qué demostramos en vivo |
 |---|---:|---|
 | **Impacto en el reto** | 30% | Resuelve el miedo de entrar al mundo cripto ("cabina de avión") con **Modo Simple** en español cotidiano, **reglas claras**, **aprobación por código Belo**, **rutinas programadas** y **explicación transparente** de cada movimiento. |
-| **Innovación** | 20% | Separación estricta entre intención natural y un **Guardián determinístico en Rust (`rust_decimal`)** + divulgación progresiva (**Modo Simple** vs. **Apartado Pro**) + **Rutinas con notificación push Android** e idempotencia diaria + **cotizaciones reales con `$0`**. |
-| **Viabilidad técnica** | 20% | App nativa **Tauri v2 + Rust** en PC y **APK Android ARM64 firmado (`16.86 MB`)** con `36/36` pruebas unitarias en verde, `0` warnings en `clippy`, voz Push-to-Talk vía **BuildSol**, sesión OAuth 2.1 DCR+PKCE persistente (`b2b.belo.app/mcp`) y tasas reales en vivo (`api.belo.app/public/price`). |
+| **Innovación** | 20% | Arquitectura **MCP-over-MCP Firewall** (*cualquier IA externa pasa por nuestro servidor MCP local en Rust sin poder tocar OTP ni topes*), **Guardián determinístico (`rust_decimal`)**, divulgación progresiva (**Modo Simple** vs. **Apartado Pro**), **Rutinas push Android** e idempotencia diaria + **cotizaciones reales con `$0`**. |
+| **Viabilidad técnica** | 20% | App nativa **Tauri v2 + Rust** en PC y **APK Android ARM64 firmado (`17.35 MB`)** con `38/38` pruebas unitarias en verde, `0` warnings en `clippy`, servidor MCP propio (`127.0.0.1:43822/mcp` con 14 tools / 4 recursos / 2 prompts), voz Push-to-Talk vía **BuildSol**, sesión OAuth 2.1 DCR+PKCE persistente (`b2b.belo.app/mcp`) y tasas reales en vivo (`api.belo.app/public/price`). |
 | **Viabilidad de implementación** | 20% | Arquitectura lista para producción bancaria: el mismo crate Rust (`cdylib`/`staticlib`) compila para Windows, Android e iOS o se incrusta vía **UniFFI** en la app oficial de Belo, con cero flotantes, idempotencia, persistencia `0o600` y secretos redactados. |
 | **Presentación** | 10% | Demo transparente en **2 actos** (120 segundos) probando integración real con `$0` en Belo + flujo operativo completo en Modo Demo. |
 
@@ -21,7 +21,7 @@
 1. En el celular (APK nativo), mostrar que al abrir la app ya restauró la **sesión persistente OAuth 2.1 (`belo_mcp_session.json`)** en `Belo MCP Real` sin volver a loguear.
 2. Pulsar **Sincronizar**: muestra exactamente **`USD 0,00`** (`$ 0,00 ARS`, `USD 0,00`, `R$ 0,00 BRL`) sin mezclar datos de prueba.
 3. Señalar la tarjeta **Cotizaciones de Belo (`En vivo · $0 requerido`)** o preguntar por voz **"¿A cuánto está el dólar en Belo?"**: responde con la tasa real instantánea desde `api.belo.app/public/price` (`USDC/ARS`, `BRL/ARS`, `BTC`, `ETH`).
-4. Abrir **Apartado Pro → Inspector de llamadas MCP (JSON-RPC)**: mostrar las respuestas reales **`200 OK`** con latencia en `ms` (`mcp_tools_list`, lectura de cuenta y `belo_live_fx_rates`).
+4. Abrir **Apartado Pro → Inspector de llamadas MCP (JSON-RPC)**: mostrar las respuestas reales **`200 OK`** con latencia en `ms` (`mcp_tools_list`, lectura de cuenta y `belo_live_fx_rates`), junto al **Servidor MCP de belo Copilot (`127.0.0.1:43822/mcp`)** para conectar Claude/ChatGPT/Cursor bajo nuestras reglas en Rust sin acceso a OTP.
 5. Intentar **"Pasá $80.000 pesos a dólares"** en `Belo MCP Real`: el **Escudo en Rust** frena la operación antes de ejecutar por **saldo real insuficiente (`$0` movidos)**.
 
 ### Acto 2 (0:50 – 1:45) · Experiencia y Ejecución Completa (`Modo Demo`, mismo núcleo Rust)
@@ -60,13 +60,14 @@
 >
 > #BuildInPublic #Rust #Tauri #FintechLatam
 
-### Post 3 (X / LinkedIn — APK Android, Rutinas Push y Prueba Real con `$0`)
+### Post 3 (X / LinkedIn — APK Android, Servidor MCP Firewall y Prueba Real con `$0`)
 > Listo el build nativo Android ARM64 de **belo Copilot** para @30x_org × @belo_app
 >
 > Qué sumamos en la recta final:
+> - **Servidor MCP oficial (`127.0.0.1:43822/mcp`)**: cualquier IA externa (Claude, ChatGPT, Cursor) se conecta bajo nuestro firewall Rust (`14 tools`, `4 recursos`, `2 prompts`, cero acceso a OTP o topes).
 > - **Sesión MCP persistente + estado real aislado**: tu cuenta real muestra su saldo exacto (`USD 0,00` sin mezclar datos Demo) y conserva el login OAuth 2.1 entre reinicios.
 > - **Cotizaciones reales con `$0`**: consulta en vivo dólar digital, real Pix, Bitcoin y Ethereum (`api.belo.app/public/price`) por pantalla o por voz.
 > - **Rutinas programadas**: avisos push nativos en Android (*"Pasajes de la U"*) con confirmación humana obligatoria.
-> - `36/36` pruebas unitarias en Rust y `0` warnings en Clippy.
+> - `38/38` pruebas unitarias en Rust y `0` warnings en Clippy.
 >
 > #BuildInPublic #BancaAgentica #RustLang #TauriMobile

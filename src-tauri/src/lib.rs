@@ -1,6 +1,7 @@
 mod agent;
 mod belo_mcp;
 mod domain;
+mod mcp_server;
 mod policy;
 mod voice;
 
@@ -12,10 +13,12 @@ use crate::belo_mcp::{
 };
 use crate::domain::{
     ActionIntent, ActionProposal, ConnectionMode, CreateRoutineRequest, Currency,
-    DashboardSnapshot, LiveMarketRates, McpTraceEntry, OAuthStatus, OperationKind, PaymentRail,
-    PiggyBank, PolicyVerdict, ProposalStatus, RoutineFrequency, RoutineTriggerResult, RuleSet,
-    RuleUpdateRequest, ScheduledRoutine, StructuredActionRequest,
+    DashboardSnapshot, LiveMarketRates, LocalMcpCredentials, LocalMcpScope, McpTraceEntry,
+    OAuthStatus, OperationKind, PaymentRail, PiggyBank, PolicyVerdict, ProposalStatus,
+    RoutineFrequency, RoutineTriggerResult, RuleSet, RuleUpdateRequest, ScheduledRoutine,
+    StructuredActionRequest,
 };
+use crate::mcp_server::{bind_local_mcp_listener, serve_local_mcp_loop, LocalMcpRuntime};
 use crate::policy::evaluate_policy;
 use crate::voice::{
     parse_routine_schedule_from_spanish, route_voice_command, QueryTopic, SolVoiceClient,
@@ -41,11 +44,13 @@ pub struct AppState {
     pub store: BeloSimulatedStore,
     pub live_store: BeloSimulatedStore,
     pub live_mcp: BeloMcpLiveClient,
+    pub local_mcp: LocalMcpRuntime,
     pub live_rates: Option<LiveMarketRates>,
     pub sol_voice: SolVoiceClient,
     pub active_proposal: Option<ActionProposal>,
     pub routines: Vec<ScheduledRoutine>,
     pub oauth_listener: Option<tauri::async_runtime::JoinHandle<()>>,
+    pub local_mcp_handle: Option<tauri::async_runtime::JoinHandle<()>>,
     pub storage_dir: Option<PathBuf>,
 }
 
@@ -94,11 +99,13 @@ impl Default for AppState {
             store: BeloSimulatedStore::default(),
             live_store: BeloSimulatedStore::empty_live(),
             live_mcp: BeloMcpLiveClient::default(),
+            local_mcp: LocalMcpRuntime::default(),
             live_rates: None,
             sol_voice: SolVoiceClient::from_env(),
             active_proposal: None,
             routines,
             oauth_listener: None,
+            local_mcp_handle: None,
             storage_dir: None,
         }
     }
@@ -186,6 +193,7 @@ impl AppState {
             mcp_traces: store.mcp_traces.clone(),
             oauth_status: self.live_mcp.status(),
             live_rates: self.live_rates.clone(),
+            local_mcp_status: self.local_mcp.status(),
         }
     }
 
@@ -1148,7 +1156,7 @@ impl AppState {
     }
 }
 
-fn parse_validated_amount(raw: &str) -> Result<Decimal, String> {
+pub(crate) fn parse_validated_amount(raw: &str) -> Result<Decimal, String> {
     let cleaned_amount = raw.trim().replace(',', ".");
     let parsed_amount = cleaned_amount
         .parse::<Decimal>()
@@ -1199,7 +1207,7 @@ fn format_routine_next_label(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_structured_intent(
+pub(crate) fn build_structured_intent(
     idempotency_key: String,
     kind: OperationKind,
     source_currency: Currency,
@@ -1832,6 +1840,118 @@ async fn fetch_belo_live_rates(
 }
 
 #[tauri::command]
+async fn start_local_mcp_server(
+    state: State<'_, SharedAppState>,
+) -> Result<DashboardSnapshot, String> {
+    {
+        let guard = state.lock().await;
+        if guard.local_mcp.running && guard.local_mcp_handle.is_some() {
+            return Ok(guard.snapshot());
+        }
+    }
+
+    let (listener, port) = bind_local_mcp_listener().await?;
+    let shared_clone = state.inner().clone();
+    let handle = tauri::async_runtime::spawn(serve_local_mcp_loop(listener, shared_clone));
+
+    let mut guard = state.lock().await;
+    if let Some(prev) = guard.local_mcp_handle.take() {
+        prev.abort();
+    }
+    guard.local_mcp_handle = Some(handle);
+    guard.local_mcp.running = true;
+    guard.local_mcp.bound_port = port;
+    guard.local_mcp.note = format!(
+        "Escuchando en http://127.0.0.1:{}/mcp (HTTP Streamable JSON-RPC 2.0 + Bearer token).",
+        port
+    );
+    let mode = guard.mode;
+    guard.active_store_mut().record_trace(
+        "local_mcp_server_start",
+        mode,
+        "LISTENING",
+        5,
+        format!("bind=127.0.0.1:{}", port),
+        "14 herramientas, 4 recursos y 2 prompts activos".to_string(),
+    );
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+async fn stop_local_mcp_server(
+    state: State<'_, SharedAppState>,
+) -> Result<DashboardSnapshot, String> {
+    let mut guard = state.lock().await;
+    if let Some(handle) = guard.local_mcp_handle.take() {
+        handle.abort();
+    }
+    guard.local_mcp.running = false;
+    guard.local_mcp.note =
+        "Servidor MCP local detenido. Ninguna IA externa puede consultar ni proponer mientras esté apagado."
+            .to_string();
+    let mode = guard.mode;
+    guard.active_store_mut().record_trace(
+        "local_mcp_server_stop",
+        mode,
+        "STOPPED",
+        1,
+        "loopback_close".to_string(),
+        "Servidor detenido manualmente".to_string(),
+    );
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+async fn set_local_mcp_scope(
+    scope: LocalMcpScope,
+    state: State<'_, SharedAppState>,
+) -> Result<DashboardSnapshot, String> {
+    let mut guard = state.lock().await;
+    guard.local_mcp.scope = scope;
+    let mode = guard.mode;
+    guard.active_store_mut().record_trace(
+        "local_mcp_scope_update",
+        mode,
+        "200 OK",
+        1,
+        format!("scope={:?}", scope),
+        match scope {
+            LocalMcpScope::ReadOnly => "Modo solo lectura (sin creación de propuestas)".to_string(),
+            LocalMcpScope::ProposeOnly => {
+                "Modo lectura + proponer activo (OTP Belo obligatorio)".to_string()
+            }
+        },
+    );
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+async fn rotate_local_mcp_token(
+    state: State<'_, SharedAppState>,
+) -> Result<DashboardSnapshot, String> {
+    let mut guard = state.lock().await;
+    guard.local_mcp.rotate_token();
+    let mode = guard.mode;
+    guard.active_store_mut().record_trace(
+        "local_mcp_token_rotate",
+        mode,
+        "ROTATED",
+        2,
+        "csprng_24B".to_string(),
+        "Token Bearer anterior revocado al instante".to_string(),
+    );
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+async fn get_local_mcp_credentials(
+    state: State<'_, SharedAppState>,
+) -> Result<LocalMcpCredentials, String> {
+    let guard = state.lock().await;
+    Ok(guard.local_mcp.credentials())
+}
+
+#[tauri::command]
 async fn disconnect_belo_oauth(
     state: State<'_, SharedAppState>,
 ) -> Result<DashboardSnapshot, String> {
@@ -2076,6 +2196,11 @@ pub fn run() {
             sync_belo_mcp_account,
             disconnect_belo_oauth,
             fetch_belo_live_rates,
+            start_local_mcp_server,
+            stop_local_mcp_server,
+            set_local_mcp_scope,
+            rotate_local_mcp_token,
+            get_local_mcp_credentials,
             open_belo_url,
             create_routine,
             toggle_routine,

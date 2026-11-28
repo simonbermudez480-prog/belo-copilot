@@ -10,6 +10,9 @@ import type {
   Currency,
   DashboardSnapshot,
   LiveMarketRates,
+  LocalMcpCredentials,
+  LocalMcpScope,
+  LocalMcpStatus,
   McpTraceEntry,
   OAuthStatus,
   OperationKind,
@@ -264,6 +267,8 @@ interface SandboxMemory {
   liveAuditLog: AuditEntry[];
   liveMcpTraces: McpTraceEntry[];
   liveRates: LiveMarketRates | null;
+  localMcpStatus: LocalMcpStatus;
+  localMcpToken: string;
   executedKeys: Set<string>;
   oauthStatus: OAuthStatus;
 }
@@ -421,6 +426,19 @@ const state: SandboxMemory = {
   liveAuditLog: [],
   liveMcpTraces: [],
   liveRates: null,
+  localMcpToken: "bc_mcp_demo_preview_7f3a9c2d1e",
+  localMcpStatus: {
+    running: false,
+    endpointUrl: "http://127.0.0.1:43822/mcp",
+    scope: "proposeOnly",
+    tokenPreview: "bc_mcp_••••2d1e",
+    toolCount: 14,
+    resourceCount: 4,
+    promptCount: 2,
+    requestsServed: 0,
+    lastClientName: null,
+    note: "Apagado. Actívalo para conectar Claude, Cursor, ChatGPT o tu agente local mediante el escudo en Rust.",
+  },
   routines: [
     {
       id: "rt-pasajes-u",
@@ -543,6 +561,7 @@ function buildSnapshot(): DashboardSnapshot {
           rates: state.liveRates.rates.map((r) => ({ ...r })),
         }
       : null,
+    localMcpStatus: { ...state.localMcpStatus },
   };
 }
 
@@ -1652,6 +1671,101 @@ export const sandboxEngine = {
       rates.rates.map((r) => `${r.pairCode} ask=${r.ask}`).join(" | ")
     );
     return buildSnapshot();
+  },
+
+  startLocalMcpServer(): DashboardSnapshot {
+    state.localMcpStatus = {
+      ...state.localMcpStatus,
+      running: true,
+      note: "Activo en vista previa web simulada. En Tauri nativo escucha en http://127.0.0.1:43822/mcp.",
+    };
+    recordTrace(
+      "local_mcp_server_start",
+      "LISTENING",
+      4,
+      "bind=127.0.0.1:43822",
+      "14 herramientas, 4 recursos y 2 prompts activos"
+    );
+    return buildSnapshot();
+  },
+
+  stopLocalMcpServer(): DashboardSnapshot {
+    state.localMcpStatus = {
+      ...state.localMcpStatus,
+      running: false,
+      note: "Servidor MCP local detenido. Ninguna IA externa puede consultar ni proponer mientras esté apagado.",
+    };
+    recordTrace(
+      "local_mcp_server_stop",
+      "STOPPED",
+      1,
+      "loopback_close",
+      "Servidor detenido manualmente"
+    );
+    return buildSnapshot();
+  },
+
+  setLocalMcpScope(scope: LocalMcpScope): DashboardSnapshot {
+    state.localMcpStatus = {
+      ...state.localMcpStatus,
+      scope,
+    };
+    recordTrace(
+      "local_mcp_scope_update",
+      "200 OK",
+      1,
+      `scope=${scope}`,
+      scope === "readOnly"
+        ? "Modo solo lectura"
+        : "Modo lectura + proponer activo (OTP Belo obligatorio)"
+    );
+    return buildSnapshot();
+  },
+
+  rotateLocalMcpToken(): DashboardSnapshot {
+    const tail = shortId().slice(0, 4);
+    state.localMcpToken = `bc_mcp_demo_${shortId()}_${tail}`;
+    state.localMcpStatus = {
+      ...state.localMcpStatus,
+      tokenPreview: `bc_mcp_••••${tail}`,
+      note: state.localMcpStatus.running
+        ? "Token Bearer rotado en vista previa web."
+        : "Nuevo token generado.",
+    };
+    recordTrace(
+      "local_mcp_token_rotate",
+      "ROTATED",
+      2,
+      "csprng_demo",
+      "Token anterior revocado"
+    );
+    return buildSnapshot();
+  },
+
+  getLocalMcpCredentials(): LocalMcpCredentials {
+    const endpointUrl = state.localMcpStatus.endpointUrl;
+    const bearerToken = state.localMcpToken;
+    const claudeConfigJson = JSON.stringify(
+      {
+        mcpServers: {
+          "belo-copilot": {
+            type: "http",
+            url: endpointUrl,
+            headers: {
+              Authorization: `Bearer ${bearerToken}`,
+            },
+          },
+        },
+      },
+      null,
+      2
+    );
+    return {
+      endpointUrl,
+      bearerToken,
+      claudeConfigJson,
+      curlExample: `curl -sS -X POST ${endpointUrl} -H "Authorization: Bearer ${bearerToken}" -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`,
+    };
   },
 
   getVoiceStatus(): VoiceStatus {

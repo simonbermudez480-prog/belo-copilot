@@ -230,6 +230,28 @@ export interface LiveMarketRates {
   rates: MarketRateItem[];
 }
 
+export type LocalMcpScope = "readOnly" | "proposeOnly";
+
+export interface LocalMcpStatus {
+  running: boolean;
+  endpointUrl: string;
+  scope: LocalMcpScope;
+  tokenPreview: string;
+  toolCount: number;
+  resourceCount: number;
+  promptCount: number;
+  requestsServed: number;
+  lastClientName?: string | null;
+  note: string;
+}
+
+export interface LocalMcpCredentials {
+  endpointUrl: string;
+  bearerToken: string;
+  claudeConfigJson: string;
+  curlExample: string;
+}
+
 export interface DashboardSnapshot {
   mode: ConnectionMode;
   totalUsdDisplay: string;
@@ -243,6 +265,7 @@ export interface DashboardSnapshot {
   mcpTraces: McpTraceEntry[];
   oauthStatus: OAuthStatus;
   liveRates?: LiveMarketRates | null;
+  localMcpStatus: LocalMcpStatus;
 }
 
 export interface VoiceStatus {

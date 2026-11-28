@@ -447,6 +447,37 @@ pub struct LiveMarketRates {
     pub rates: Vec<MarketRateItem>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LocalMcpScope {
+    ReadOnly,
+    ProposeOnly,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalMcpStatus {
+    pub running: bool,
+    pub endpoint_url: String,
+    pub scope: LocalMcpScope,
+    pub token_preview: String,
+    pub tool_count: usize,
+    pub resource_count: usize,
+    pub prompt_count: usize,
+    pub requests_served: u64,
+    pub last_client_name: Option<String>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalMcpCredentials {
+    pub endpoint_url: String,
+    pub bearer_token: String,
+    pub claude_config_json: String,
+    pub curl_example: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardSnapshot {
@@ -462,4 +493,5 @@ pub struct DashboardSnapshot {
     pub mcp_traces: Vec<McpTraceEntry>,
     pub oauth_status: OAuthStatus,
     pub live_rates: Option<LiveMarketRates>,
+    pub local_mcp_status: LocalMcpStatus,
 }

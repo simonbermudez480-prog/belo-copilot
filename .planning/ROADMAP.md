@@ -4,8 +4,8 @@
 - [x] Análisis de uso de disco en modo solo lectura.
 - [x] Limpieza segura Nivel 1 de cachés regenerables (+13.44 GB recuperados; `21.35 GB` libres tras limpieza, `19.47 GB` libres tras instalar Rust/npm).
 - [x] Inicialización de estructura GSD (`.planning/REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md`) y sistema de diseño persistente (`design-system/belo-copilot/MASTER.md` con overrides Belo).
-- [ ] Instalación de Rust (`rustup`) y Visual Studio 2022 C++ Build Tools (`VCTools`) — *`rustc 1.100.1` y `cargo 1.100.1` instalados; VS Build Tools pendiente de UAC elevado (código `1602`).*
-- [ ] Bootstrap del workspace Tauri v2 + React + Vite + TypeScript + Tailwind CSS v4 + shadcn/ui — *Esqueleto completo y `npm run build` en verde (exit `0`); `cargo check` pendiente de MSVC.*
+- [x] Instalación de Rust (`rustup`) y Visual Studio 2022 C++ Build Tools (`VCTools`) — *`rustc 1.100.1` y `cargo 1.100.1` instalados y compilando Windows + Android ARM64.*
+- [x] Bootstrap del workspace Tauri v2 + React + Vite + TypeScript + Tailwind CSS v4 + shadcn/ui — *App nativa compilando, tests Rust y auditorías Playwright en verde.*
 
 ## Phase 2: Núcleo Financiero en Rust y Cliente MCP de Belo
 - [x] `domain.rs`: Tipos monetarios seguros (`rust_decimal`, monedas `ARS`/`USDC`/`BRL`/`BTC`/`ETH`, cuentas, alcancías, cotizaciones, reglas, auditoría).
@@ -38,3 +38,9 @@
 - [x] OAuth 2.1 PKCE multiplataforma en `belo_mcp.rs` y `lib.rs` (`belocopilot://oauth/callback` + `parse_oauth_callback_url` + `complete_belo_oauth_callback` off-lock).
 - [x] `viewport-fit=cover`, `theme-color`, `overscroll-behavior-y: none` y `env(safe-area-inset-*)` en `SidebarRail.tsx` y `VoiceCommandDock.tsx`.
 - [x] Guía `MOBILE.md` con ruta de compilación `.apk` (Tauri v2 Mobile) y arquitectura de producción con **UniFFI** + `22/22` tests Rust en verde.
+
+## Phases 7–13: APK Nativo Android, Rutinas Push, Cuenta Real Aislada, Tasas en Vivo y Servidor MCP Oficial
+- [x] **APK ARM64 Nativo y Voz en Android:** Soporte táctil push-to-talk en Android WebView, permisos `RECORD_AUDIO`/`MODIFY_AUDIO_SETTINGS`, keystore local firmado v2+v3 (`releases/belo-copilot-arm64.apk`) e inyección segura en compilación móvil sin filtrar secretos en Git.
+- [x] **OAuth Android y Cuenta Real Aislada:** Intercambio diferido al primer plano (`finalize_pending_belo_oauth` + `belocopilot://oauth/done`), aislamiento total `live_store` vs `store` Demo (`USD 0,00`), sincronización Streamable HTTP/SSE con `b2b.belo.app/mcp` y persistencia `belo_mcp_session.json` (`0o600`).
+- [x] **Rutinas Programadas Push + Tasas en Vivo con `$0`:** Rutinas con idempotencia diaria, creación por voz, puente push nativo `MainActivity.kt` (`POST_NOTIFICATIONS`), cotizaciones reales `api.belo.app/public/price` y guion de demo en 2 actos.
+- [x] **Fase 13 — Servidor MCP Oficial de belo Copilot (`127.0.0.1:43822/mcp`):** Endpoint HTTP Streamable JSON-RPC 2.0 en Rust (`src-tauri/src/mcp_server.rs`) con tokens Bearer rotativos `bc_mcp_*` en tiempo constante, 14 tools (incluyendo dry-run `simulate_policy_check`, `convert_amount_preview`, `forecast_routines_cashflow` y `trigger_panic_freeze` asimétrico), 4 recursos, 2 prompts, separación estricta sin bypass OTP y panel en **Apartado Pro** (`38/38` tests Rust + `0` warnings Clippy).

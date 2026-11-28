@@ -293,30 +293,7 @@ impl BeloSimulatedStore {
         intent: &ActionIntent,
         mode: ConnectionMode,
     ) -> Result<BeloQuote, String> {
-        let (rate_display, rate_label, target_amount) = compute_conversion(
-            intent.source_currency,
-            intent.target_currency,
-            intent.source_amount,
-        )?;
-
-        let fee_percent = match intent.rail {
-            PaymentRail::InternalSwap => dec!(0.35),
-            PaymentRail::Pix => dec!(0.50),
-            PaymentRail::Crypto => dec!(0.40),
-            PaymentRail::PiggyBank | PaymentRail::Belotag | PaymentRail::CvuAlias => dec!(0.00),
-        };
-
-        let fee_amount_source = intent
-            .source_amount
-            .checked_mul(fee_percent)
-            .and_then(|v| v.checked_div(dec!(100)))
-            .ok_or_else(|| "El monto supera la capacidad numérica segura para calcular comisión.".to_string())?
-            .round_dp(2);
-        let usd_equivalent = intent
-            .source_currency
-            .to_usd_checked(intent.source_amount)
-            .ok_or_else(|| "El monto supera la conversión máxima segura a USD.".to_string())?;
-        let quote_id = format!("q-{}", &Uuid::new_v4().to_string()[..8]);
+        let quote = build_pure_quote(intent)?;
 
         self.record_trace(
             "belo_create_quote",
@@ -332,28 +309,14 @@ impl BeloSimulatedStore {
             ),
             format!(
                 "quoteId={} | recibe {} {} | fee {}%",
-                quote_id,
-                target_amount.round_dp(2),
+                quote.quote_id,
+                quote.target_amount.round_dp(2),
                 intent.target_currency.code(),
-                fee_percent
+                quote.fee_percent
             ),
         );
 
-        Ok(BeloQuote {
-            quote_id: quote_id.clone(),
-            source_currency: intent.source_currency,
-            target_currency: intent.target_currency,
-            source_amount: intent.source_amount,
-            target_amount,
-            usd_equivalent,
-            exchange_rate_display: rate_display,
-            rate_label,
-            fee_amount_source,
-            fee_percent,
-            approval_url: format!("https://app.belo.app/approve/{}", quote_id),
-            expires_at: Utc::now() + Duration::minutes(15),
-            demo_otp_code: DEMO_OTP_CODE.to_string(),
-        })
+        Ok(quote)
     }
 
     pub fn execute_approved(
@@ -571,6 +534,50 @@ impl BeloSimulatedStore {
             self.mcp_traces.truncate(30);
         }
     }
+}
+
+/// Pure quote builder shared between `BeloSimulatedStore` and MCP dry-run policy simulation.
+pub fn build_pure_quote(intent: &ActionIntent) -> Result<BeloQuote, String> {
+    let (rate_display, rate_label, target_amount) = compute_conversion(
+        intent.source_currency,
+        intent.target_currency,
+        intent.source_amount,
+    )?;
+
+    let fee_percent = match intent.rail {
+        PaymentRail::InternalSwap => dec!(0.35),
+        PaymentRail::Pix => dec!(0.50),
+        PaymentRail::Crypto => dec!(0.40),
+        PaymentRail::PiggyBank | PaymentRail::Belotag | PaymentRail::CvuAlias => dec!(0.00),
+    };
+
+    let fee_amount_source = intent
+        .source_amount
+        .checked_mul(fee_percent)
+        .and_then(|v| v.checked_div(dec!(100)))
+        .ok_or_else(|| "El monto supera la capacidad numérica segura para calcular comisión.".to_string())?
+        .round_dp(2);
+    let usd_equivalent = intent
+        .source_currency
+        .to_usd_checked(intent.source_amount)
+        .ok_or_else(|| "El monto supera la conversión máxima segura a USD.".to_string())?;
+    let quote_id = format!("q-{}", &Uuid::new_v4().to_string()[..8]);
+
+    Ok(BeloQuote {
+        quote_id: quote_id.clone(),
+        source_currency: intent.source_currency,
+        target_currency: intent.target_currency,
+        source_amount: intent.source_amount,
+        target_amount,
+        usd_equivalent,
+        exchange_rate_display: rate_display,
+        rate_label,
+        fee_amount_source,
+        fee_percent,
+        approval_url: format!("https://app.belo.app/approve/{}", quote_id),
+        expires_at: Utc::now() + Duration::minutes(15),
+        demo_otp_code: DEMO_OTP_CODE.to_string(),
+    })
 }
 
 pub fn compute_conversion(

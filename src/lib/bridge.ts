@@ -3,6 +3,8 @@ import type {
   ConnectionMode,
   CreateRoutineRequest,
   DashboardSnapshot,
+  LocalMcpCredentials,
+  LocalMcpScope,
   OAuthStatus,
   RoutineTriggerResult,
   RuleUpdateRequest,
@@ -139,6 +141,41 @@ export const beloBridge = {
       return invoke<DashboardSnapshot>("fetch_belo_live_rates");
     }
     return sandboxEngine.fetchBeloLiveRates();
+  },
+
+  async startLocalMcpServer(): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("start_local_mcp_server");
+    }
+    return sandboxEngine.startLocalMcpServer();
+  },
+
+  async stopLocalMcpServer(): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("stop_local_mcp_server");
+    }
+    return sandboxEngine.stopLocalMcpServer();
+  },
+
+  async setLocalMcpScope(scope: LocalMcpScope): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("set_local_mcp_scope", { scope });
+    }
+    return sandboxEngine.setLocalMcpScope(scope);
+  },
+
+  async rotateLocalMcpToken(): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("rotate_local_mcp_token");
+    }
+    return sandboxEngine.rotateLocalMcpToken();
+  },
+
+  async getLocalMcpCredentials(): Promise<LocalMcpCredentials> {
+    if (isTauriRuntime()) {
+      return invoke<LocalMcpCredentials>("get_local_mcp_credentials");
+    }
+    return sandboxEngine.getLocalMcpCredentials();
   },
 
   async openBeloUrl(url: string): Promise<void> {

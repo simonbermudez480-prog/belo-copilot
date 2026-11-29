@@ -1,0 +1,14 @@
+.env
+.env.*
+.git
+.vercel
+.planning
+backups
+releases
+screenshots
+src-tauri
+node_modules
+dist
+*.apk
+*.py
+*.log

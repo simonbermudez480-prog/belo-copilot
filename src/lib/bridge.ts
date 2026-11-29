@@ -253,13 +253,17 @@ export const beloBridge = {
     return sandboxEngine.transcribeVoice(audioBase64, mimeType);
   },
 
-  async executeVoiceCommand(transcript: string): Promise<VoiceExecutionResult> {
+  async executeVoiceCommand(
+    transcript: string,
+    history: AssistantHistoryMessage[] = []
+  ): Promise<VoiceExecutionResult> {
     if (isTauriRuntime()) {
       return invoke<VoiceExecutionResult>("execute_voice_command", {
         transcript,
+        history,
       });
     }
-    return sandboxEngine.executeVoiceCommand(transcript);
+    return sandboxEngine.executeVoiceCommand(transcript, history);
   },
 
   async synthesizeVoiceReply(text: string): Promise<VoiceSpeechResult> {

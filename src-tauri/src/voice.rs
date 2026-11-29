@@ -1,6 +1,7 @@
 use crate::agent::{extract_number_from_text, extract_percent_from_text, normalize_spoken_spanish};
 use crate::domain::{
-    ConnectionMode, DashboardSnapshot, PaymentRail, RoutineFrequency, VoiceUiEffect,
+    AssistantActionRecord, ConnectionMode, DashboardSnapshot, PaymentRail, RoutineFrequency,
+    VoiceUiEffect,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{
@@ -52,7 +53,10 @@ pub struct VoiceSpeechResult {
 pub struct VoiceExecutionResult {
     pub transcript: String,
     pub category: String,
+    pub engine_used: String,
+    pub provider_label: String,
     pub reply_text: String,
+    pub actions_taken: Vec<AssistantActionRecord>,
     pub ui_effect: VoiceUiEffect,
     pub snapshot: DashboardSnapshot,
 }
@@ -113,7 +117,10 @@ impl SolVoiceClient {
 
     pub fn with_api_key(api_key: Option<String>) -> Self {
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(12))
+            .tcp_nodelay(true)
+            .pool_idle_timeout(Duration::from_secs(90))
             .user_agent("belo-copilot-hackathon/0.1.0")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
@@ -239,7 +246,7 @@ impl SolVoiceClient {
             country: "AR",
             gender: "female",
             age: "young",
-            speed: 1.04,
+            speed: 1.08,
         };
 
         let started = Instant::now();

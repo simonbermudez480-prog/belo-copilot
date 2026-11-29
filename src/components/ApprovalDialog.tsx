@@ -191,17 +191,17 @@ export function ApprovalDialog({
             </div>
           </div>
 
-          {/* Step 2: 6-digit email OTP */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label
-                htmlFor="belo-otp-input"
-                className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
-              >
-                <MailCheck className="h-4 w-4 text-primary" />
-                <span>2. Código de 6 dígitos enviado a tu correo</span>
-              </label>
-              {mode === "simulated" && (
+          {/* Step 2: 6-digit email OTP (Simulated) or Official Portal Confirmation (Live MCP) */}
+          {mode === "simulated" ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="belo-otp-input"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
+                >
+                  <MailCheck className="h-4 w-4 text-primary" />
+                  <span>2. Código de 6 dígitos enviado a tu correo</span>
+                </label>
                 <button
                   type="button"
                   onClick={() => setOtp(proposal.quote.demoOtpCode)}
@@ -209,21 +209,36 @@ export function ApprovalDialog({
                 >
                   Usar código demo ({proposal.quote.demoOtpCode})
                 </button>
+              </div>
+              <Input
+                id="belo-otp-input"
+                inputMode="numeric"
+                maxLength={6}
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                placeholder="Ej: 482910"
+                className="surface-well h-12 rounded-xl text-center font-mono text-lg font-semibold tracking-[0.28em]"
+              />
+              {visibleError && (
+                <p className="text-xs font-medium text-destructive">{visibleError}</p>
               )}
             </div>
-            <Input
-              id="belo-otp-input"
-              inputMode="numeric"
-              maxLength={6}
-              value={otp}
-              onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
-              placeholder="Ej: 482910"
-              className="surface-well h-12 rounded-xl text-center font-mono text-lg font-semibold tracking-[0.28em]"
-            />
-            {visibleError && (
-              <p className="text-xs font-medium text-destructive">{visibleError}</p>
-            )}
-          </div>
+          ) : (
+            <div className="surface-well space-y-2 rounded-xl p-3.5 text-xs">
+              <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                <MailCheck className="h-4 w-4 text-primary" />
+                <span>2. Verificación OTP oficial en app.belo.app</span>
+              </div>
+              <p className="text-muted-foreground leading-relaxed">
+                En modo Belo MCP Real, el código de confirmación por correo se
+                valida únicamente dentro del portal oficial de Belo al abrir el
+                enlace del paso 1.
+              </p>
+              {visibleError && (
+                <p className="font-medium text-destructive">{visibleError}</p>
+              )}
+            </div>
+          )}
         </div>
 
         <DialogFooter className="pt-2">
@@ -236,15 +251,27 @@ export function ApprovalDialog({
           >
             Cancelar operación
           </Button>
-          <Button
-            type="button"
-            disabled={busy || otp.length !== 6 || secondsLeft <= 0}
-            className="w-full sm:w-auto"
-            onClick={() => onConfirm(proposal.id, otp)}
-          >
-            <ShieldCheck className="h-4 w-4" />
-            <span>Confirmar con código Belo</span>
-          </Button>
+          {mode === "simulated" ? (
+            <Button
+              type="button"
+              disabled={busy || otp.length !== 6 || secondsLeft <= 0}
+              className="w-full sm:w-auto"
+              onClick={() => onConfirm(proposal.id, otp)}
+            >
+              <ShieldCheck className="h-4 w-4" />
+              <span>Confirmar con código Belo</span>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              disabled={busy || secondsLeft <= 0}
+              className="w-full sm:w-auto"
+              onClick={() => void handleOpenBeloUrl()}
+            >
+              <ExternalLink className="h-4 w-4" />
+              <span>Aprobar en app.belo.app</span>
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

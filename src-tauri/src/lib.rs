@@ -7,7 +7,9 @@ mod policy;
 mod voice;
 
 use crate::agent::{build_plain_spanish_explanation, parse_spanish_intent};
-use crate::assistant::{run_assistant_turn, AssistantLlmRuntime};
+use crate::assistant::{
+    run_assistant_turn, run_assistant_turn_with_options, AssistantLlmRuntime,
+};
 use crate::belo_mcp::{
     clear_persisted_session, format_market_rates_spanish, load_persisted_session,
     parse_oauth_callback_url, save_persisted_session, validate_belo_url, BeloMcpLiveClient,
@@ -1056,7 +1058,10 @@ impl AppState {
         Ok(VoiceExecutionResult {
             transcript: trimmed.to_string(),
             category,
+            engine_used: "rustDeterministic".to_string(),
+            provider_label: "Asistente belo · Sin conexión".to_string(),
             reply_text,
+            actions_taken: Vec::new(),
             ui_effect,
             snapshot: self.snapshot(),
         })
@@ -1446,11 +1451,10 @@ async fn propose_structured_action(
     Ok(guard.snapshot())
 }
 
-#[tauri::command]
-async fn approve_proposal(
-    proposal_id: String,
-    otp_code: String,
-    state: State<'_, SharedAppState>,
+async fn execute_approve_proposal(
+    state: &SharedAppState,
+    proposal_id: &str,
+    otp_code: &str,
 ) -> Result<DashboardSnapshot, String> {
     let mut guard = state.lock().await;
     let proposal = guard
@@ -1465,11 +1469,17 @@ async fn approve_proposal(
         return Err("Esta propuesta está bloqueada o ya fue procesada.".to_string());
     }
 
+    if guard.mode == ConnectionMode::BeloMcpLive {
+        return Err(
+            "En modo Belo MCP Real la aprobación y el código OTP se completan únicamente en app.belo.app desde el enlace oficial. Usa 'Abrir' y luego sincroniza tu cuenta.".to_string(),
+        );
+    }
+
     let cleaned_otp = otp_code.trim();
     if cleaned_otp.len() != 6 || !cleaned_otp.chars().all(|c| c.is_ascii_digit()) {
         return Err("Ingresa el código de 6 dígitos enviado por Belo.".to_string());
     }
-    if guard.mode == ConnectionMode::Simulated && cleaned_otp != proposal.quote.demo_otp_code {
+    if cleaned_otp != proposal.quote.demo_otp_code {
         return Err(format!(
             "Código incorrecto. En Modo Demo el código simulado de Belo es {}.",
             proposal.quote.demo_otp_code
@@ -1488,6 +1498,15 @@ async fn approve_proposal(
     guard.active_proposal = Some(updated);
 
     Ok(guard.snapshot())
+}
+
+#[tauri::command]
+async fn approve_proposal(
+    proposal_id: String,
+    otp_code: String,
+    state: State<'_, SharedAppState>,
+) -> Result<DashboardSnapshot, String> {
+    execute_approve_proposal(state.inner(), &proposal_id, &otp_code).await
 }
 
 #[tauri::command]
@@ -2140,6 +2159,7 @@ async fn transcribe_voice(
 #[tauri::command]
 async fn execute_voice_command(
     transcript: String,
+    history: Option<Vec<AssistantHistoryMessage>>,
     state: State<'_, SharedAppState>,
 ) -> Result<VoiceExecutionResult, String> {
     let trimmed = transcript.trim().to_string();
@@ -2149,11 +2169,20 @@ async fn execute_voice_command(
     if trimmed.chars().count() > 500 {
         return Err("El comando de voz supera el máximo de 500 caracteres.".to_string());
     }
-    let turn = run_assistant_turn(state.inner(), &trimmed, Vec::new()).await?;
+    let turn = run_assistant_turn_with_options(
+        state.inner(),
+        &trimmed,
+        history.unwrap_or_default(),
+        true,
+    )
+    .await?;
     Ok(VoiceExecutionResult {
         transcript: trimmed,
         category: turn.category,
+        engine_used: turn.engine_used,
+        provider_label: turn.provider_label,
         reply_text: turn.reply_text,
+        actions_taken: turn.actions_taken,
         ui_effect: turn.ui_effect,
         snapshot: turn.snapshot,
     })
@@ -2540,5 +2569,53 @@ mod tests {
         assert!(res.reply_text.contains("322 pesos"));
         assert_eq!(res.snapshot.total_usd_display, "0.00");
         assert!(res.snapshot.live_rates.is_some());
+    }
+
+    #[tokio::test]
+    async fn approve_proposal_blocks_arbitrary_otp_in_live_mcp_mode() {
+        let mut app = AppState {
+            mode: ConnectionMode::BeloMcpLive,
+            ..Default::default()
+        };
+        if let Some(usdc) = app
+            .live_store
+            .balances
+            .iter_mut()
+            .find(|b| b.currency == Currency::Usdc)
+        {
+            usdc.amount = dec!(500.00);
+            usdc.usd_equivalent = dec!(500.00);
+        }
+        app.run_propose_structured_action(StructuredActionRequest {
+            kind: OperationKind::TransferBelotag,
+            source_currency: Currency::Usdc,
+            target_currency: Currency::Usdc,
+            amount: "10".to_string(),
+            recipient_label: "Lucas (Hermano)".to_string(),
+            piggy_bank_id: None,
+        })
+        .expect("should build live proposal awaiting portal approval");
+
+        let prop_id = app
+            .active_proposal
+            .as_ref()
+            .expect("proposal present")
+            .id
+            .clone();
+        let state = Arc::new(Mutex::new(app));
+
+        let err = execute_approve_proposal(&state, &prop_id, "000000")
+            .await
+            .expect_err("live MCP mode must fail closed against arbitrary local 6-digit OTP");
+        assert!(err.contains("app.belo.app"));
+
+        let guard = state.lock().await;
+        assert_eq!(
+            guard
+                .active_proposal
+                .as_ref()
+                .map(|p| p.status),
+            Some(ProposalStatus::AwaitingHumanApproval)
+        );
     }
 }

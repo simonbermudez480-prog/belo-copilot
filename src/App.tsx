@@ -32,6 +32,24 @@ import type {
   VoiceUiEffect,
 } from "@/types/belo";
 
+function cleanReplyForTts(text: string): string {
+  const normalized = text
+    .replace(/[*_`#>]/g, "")
+    .replace(/\n+/g, ". ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (normalized.length <= 220) {
+    return normalized;
+  }
+  const slice = normalized.slice(0, 220);
+  const lastPeriod = slice.lastIndexOf(". ");
+  if (lastPeriod >= 90) {
+    return slice.slice(0, lastPeriod + 1).trim();
+  }
+  const lastSpace = slice.lastIndexOf(" ");
+  return (lastSpace > 80 ? slice.slice(0, lastSpace) : slice).trim();
+}
+
 export function App() {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [viewMode, setViewMode] = useState<AppViewMode>("simple");
@@ -85,6 +103,13 @@ export function App() {
     if (audioUrlRef.current) {
       URL.revokeObjectURL(audioUrlRef.current);
       audioUrlRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore platform WebView errors if speechSynthesis is stubbed
+      }
     }
     setIsSpeaking(false);
   }, []);
@@ -444,7 +469,6 @@ export function App() {
             id: assistantId,
             role: "assistant",
             text: turn.replyText,
-            engineLabel: turn.providerLabel,
             actionsTaken: turn.actionsTaken,
             isError:
               turn.category === "blocked" || turn.category === "security",
@@ -459,7 +483,6 @@ export function App() {
             id: `msg-err-${Date.now()}`,
             role: "assistant",
             text: msg,
-            engineLabel: "Error del asistente",
             isError: true,
           },
         ]);
@@ -480,8 +503,8 @@ export function App() {
       setSnapshot(next);
       setBannerSuccess(
         next.assistantLlm.configured
-          ? `Asistente conectado a ${next.assistantLlm.providerLabel}. Las 11 reglas en Rust siguen activas.`
-          : "Asistente configurado en Motor Rust offline (11 reglas)."
+          ? "Configuración de cascada IA guardada. Las 11 reglas en Rust siguen activas."
+          : "Asistente configurado en modo sin conexión (11 reglas en Rust)."
       );
     },
     []
@@ -771,52 +794,82 @@ export function App() {
           stopSpeaking();
         }
       } catch {
-        if (mySeq === ttsSeqRef.current) {
-          stopSpeaking();
+        if (mySeq !== ttsSeqRef.current) {
+          return;
         }
+        if (
+          typeof window !== "undefined" &&
+          "speechSynthesis" in window &&
+          typeof SpeechSynthesisUtterance !== "undefined" &&
+          ttsEnabledRef.current &&
+          !isRecordingRef.current
+        ) {
+          try {
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = "es-AR";
+            utterance.rate = 1.06;
+            utterance.onend = () => stopSpeaking();
+            utterance.onerror = () => stopSpeaking();
+            setIsSpeaking(true);
+            window.speechSynthesis.speak(utterance);
+            return;
+          } catch {
+            // Fall through to cleanup
+          }
+        }
+        stopSpeaking();
       }
     },
     [stopSpeaking, voiceStatus?.ttsEnabled]
   );
 
   const applyVoiceExecutionResult = useCallback(
-    (result: VoiceExecutionResult) => {
+    (result: VoiceExecutionResult, skipUserBubble = false) => {
       setSnapshot(result.snapshot);
       setBannerError(null);
       setBannerSuccess(null);
 
       applyUiEffect(result.uiEffect);
 
-      setVoiceFeedback({
-        transcript: result.transcript,
-        reply: result.replyText,
-        category: result.category,
-        isError: result.category === "blocked" || result.category === "security",
-      });
+      setVoiceFeedback(
+        viewMode === "pro"
+          ? {
+              transcript: result.transcript,
+              reply: result.replyText,
+              category: result.category,
+              isError:
+                result.category === "blocked" || result.category === "security",
+            }
+          : null
+      );
 
       const stamp = Date.now();
       setAssistantMessages((prev) => [
         ...prev,
-        {
-          id: `msg-vu-${stamp}`,
-          role: "user",
-          text: result.transcript,
-          viaVoice: true,
-        },
+        ...(skipUserBubble
+          ? []
+          : [
+              {
+                id: `msg-vu-${stamp}`,
+                role: "user" as const,
+                text: result.transcript,
+                viaVoice: true,
+              },
+            ]),
         {
           id: `msg-va-${stamp}`,
-          role: "assistant",
+          role: "assistant" as const,
           text: result.replyText,
           viaVoice: true,
-          engineLabel: "Voz + Motor Rust",
+          actionsTaken: result.actionsTaken,
           isError:
             result.category === "blocked" || result.category === "security",
         },
       ]);
 
-      void playVoiceReply(result.replyText);
+      void playVoiceReply(cleanReplyForTts(result.replyText));
     },
-    [applyUiEffect, playVoiceReply]
+    [applyUiEffect, playVoiceReply, viewMode]
   );
 
   const handleTranscribeAndExecute = useCallback(
@@ -825,21 +878,51 @@ export function App() {
       setBannerError(null);
       try {
         const stt = await beloBridge.transcribeVoice(audioBase64, mimeType);
-        const execResult = await beloBridge.executeVoiceCommand(stt.transcript);
-        applyVoiceExecutionResult(execResult);
+        const optimisticId = `msg-vu-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        setAssistantMessages((prev) => [
+          ...prev,
+          {
+            id: optimisticId,
+            role: "user",
+            text: stt.transcript,
+            viaVoice: true,
+          },
+        ]);
+        const historyPayload: AssistantHistoryMessage[] = assistantMessages
+          .slice(-8)
+          .map((m) => ({ role: m.role, text: m.text }));
+        const execResult = await beloBridge.executeVoiceCommand(
+          stt.transcript,
+          historyPayload
+        );
+        applyVoiceExecutionResult(execResult, true);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        setVoiceFeedback({
-          transcript: "Audio grabado",
-          reply: message,
-          category: "error",
-          isError: true,
-        });
+        if (viewMode === "simple") {
+          setBannerError(message);
+          setAssistantMessages((prev) => [
+            ...prev,
+            {
+              id: `msg-verr-${Date.now()}`,
+              role: "assistant",
+              text: message,
+              viaVoice: true,
+              isError: true,
+            },
+          ]);
+        } else {
+          setVoiceFeedback({
+            transcript: "Audio grabado",
+            reply: message,
+            category: "error",
+            isError: true,
+          });
+        }
       } finally {
         setBusy(false);
       }
     },
-    [applyVoiceExecutionResult]
+    [applyVoiceExecutionResult, assistantMessages, viewMode]
   );
 
   const handleExecuteSampleTranscript = useCallback(
@@ -847,21 +930,31 @@ export function App() {
       setBusy(true);
       setBannerError(null);
       try {
-        const execResult = await beloBridge.executeVoiceCommand(transcript);
+        const historyPayload: AssistantHistoryMessage[] = assistantMessages
+          .slice(-8)
+          .map((m) => ({ role: m.role, text: m.text }));
+        const execResult = await beloBridge.executeVoiceCommand(
+          transcript,
+          historyPayload
+        );
         applyVoiceExecutionResult(execResult);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        setVoiceFeedback({
-          transcript,
-          reply: message,
-          category: "error",
-          isError: true,
-        });
+        if (viewMode === "simple") {
+          setBannerError(message);
+        } else {
+          setVoiceFeedback({
+            transcript,
+            reply: message,
+            category: "error",
+            isError: true,
+          });
+        }
       } finally {
         setBusy(false);
       }
     },
-    [applyVoiceExecutionResult]
+    [applyVoiceExecutionResult, assistantMessages, viewMode]
   );
 
   if (!snapshot) {
@@ -894,7 +987,11 @@ export function App() {
         onToggleDark={toggleDark}
       />
 
-      <main className="min-w-0 flex-1 px-4 pt-5 pb-24 sm:px-8 lg:px-10 lg:pt-8 lg:pb-24">
+      <main
+        className={`min-w-0 flex-1 px-4 pt-5 sm:px-8 lg:px-10 lg:pt-8 ${
+          viewMode === "simple" ? "pb-10" : "pb-24"
+        }`}
+      >
         <div className="mx-auto max-w-6xl space-y-6">
           {bannerError && (
             <div
@@ -922,11 +1019,24 @@ export function App() {
               busy={busy}
               ratesLoading={ratesLoading}
               assistantMessages={assistantMessages}
+              voiceStatus={voiceStatus}
+              ttsEnabled={ttsEnabled}
+              isSpeaking={isSpeaking}
+              onToggleTts={() => {
+                setTtsEnabled((v) => {
+                  const next = !v;
+                  ttsEnabledRef.current = next;
+                  if (!next) stopSpeaking();
+                  return next;
+                });
+              }}
+              onStopSpeaking={stopSpeaking}
+              onRecordingStateChange={handleRecordingStateChange}
+              onTranscribeAndExecute={handleTranscribeAndExecute}
               onSendAssistantMessage={(msg) => {
                 void handleSendAssistantMessage(msg);
               }}
               onClearAssistantChat={handleClearAssistantChat}
-              onSaveAssistantLlmConfig={handleSaveAssistantLlmConfig}
               onOpenMoveMoney={handleOpenMoveMoney}
               onOpenRoutineDialog={() => {
                 stopSpeaking();
@@ -973,6 +1083,7 @@ export function App() {
                 void handleRotateLocalMcpToken();
               }}
               onGetLocalMcpCredentials={handleGetLocalMcpCredentials}
+              onSaveAssistantLlmConfig={handleSaveAssistantLlmConfig}
               onOpenConnect={() => {
                 stopSpeaking();
                 setConnectError(null);
@@ -1030,29 +1141,31 @@ export function App() {
         }}
       />
 
-      <VoiceCommandDock
-        voiceStatus={voiceStatus}
-        busy={busy}
-        ttsEnabled={ttsEnabled}
-        isSpeaking={isSpeaking}
-        feedback={voiceFeedback}
-        onToggleTts={() => {
-          setTtsEnabled((v) => {
-            const next = !v;
-            ttsEnabledRef.current = next;
-            if (!next) stopSpeaking();
-            return next;
-          });
-        }}
-        onStopSpeaking={stopSpeaking}
-        onRecordingStateChange={handleRecordingStateChange}
-        onDismissFeedback={() => {
-          stopSpeaking();
-          setVoiceFeedback(null);
-        }}
-        onTranscribeAndExecute={handleTranscribeAndExecute}
-        onExecuteSampleTranscript={handleExecuteSampleTranscript}
-      />
+      {viewMode === "pro" && (
+        <VoiceCommandDock
+          voiceStatus={voiceStatus}
+          busy={busy}
+          ttsEnabled={ttsEnabled}
+          isSpeaking={isSpeaking}
+          feedback={voiceFeedback}
+          onToggleTts={() => {
+            setTtsEnabled((v) => {
+              const next = !v;
+              ttsEnabledRef.current = next;
+              if (!next) stopSpeaking();
+              return next;
+            });
+          }}
+          onStopSpeaking={stopSpeaking}
+          onRecordingStateChange={handleRecordingStateChange}
+          onDismissFeedback={() => {
+            stopSpeaking();
+            setVoiceFeedback(null);
+          }}
+          onTranscribeAndExecute={handleTranscribeAndExecute}
+          onExecuteSampleTranscript={handleExecuteSampleTranscript}
+        />
+      )}
     </div>
   );
 }

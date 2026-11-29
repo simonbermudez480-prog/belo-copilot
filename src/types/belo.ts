@@ -260,6 +260,7 @@ export type AssistantLlmProvider =
 export interface AssistantLlmConfigView {
   provider: AssistantLlmProvider;
   model: string;
+  fallbackModels: string[];
   baseUrl: string;
   configured: boolean;
   apiKeyPreview?: string | null;
@@ -269,6 +270,7 @@ export interface AssistantLlmConfigView {
 export interface SaveAssistantLlmConfigRequest {
   provider: AssistantLlmProvider;
   model: string;
+  fallbackModels?: string[];
   baseUrl: string;
   apiKey?: string | null;
   clearApiKey?: boolean;
@@ -348,7 +350,10 @@ export type VoiceUiEffect =
 export interface VoiceExecutionResult {
   transcript: string;
   category: string;
+  engineUsed: "llmToolCalling" | "rustDeterministic" | "rustFallback";
+  providerLabel: string;
   replyText: string;
+  actionsTaken: AssistantActionRecord[];
   uiEffect: VoiceUiEffect;
   snapshot: DashboardSnapshot;
 }

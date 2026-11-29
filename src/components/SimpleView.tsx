@@ -41,18 +41,29 @@ import type {
   DashboardSnapshot,
   PaymentRail,
   RuleUpdateRequest,
-  SaveAssistantLlmConfigRequest,
+  VoiceStatus,
 } from "@/types/belo";
 import { cn } from "@/lib/utils";
+
+type SimpleSecondaryTab = "rules" | "routines" | "rates" | "activity";
 
 interface SimpleViewProps {
   snapshot: DashboardSnapshot;
   busy: boolean;
   ratesLoading: boolean;
   assistantMessages: AssistantChatEntry[];
+  voiceStatus: VoiceStatus | null;
+  ttsEnabled: boolean;
+  isSpeaking: boolean;
+  onToggleTts: () => void;
+  onStopSpeaking: () => void;
+  onRecordingStateChange?: (recording: boolean) => void;
+  onTranscribeAndExecute: (
+    audioBase64: string,
+    mimeType: string
+  ) => Promise<void>;
   onSendAssistantMessage: (message: string) => void;
   onClearAssistantChat: () => void;
-  onSaveAssistantLlmConfig: (req: SaveAssistantLlmConfigRequest) => Promise<void>;
   onOpenMoveMoney: (tab: MoveMoneyTab) => void;
   onOpenRoutineDialog: () => void;
   onToggleRoutine: (routineId: string, enabled: boolean) => void;
@@ -74,9 +85,15 @@ export function SimpleView({
   busy,
   ratesLoading,
   assistantMessages,
+  voiceStatus,
+  ttsEnabled,
+  isSpeaking,
+  onToggleTts,
+  onStopSpeaking,
+  onRecordingStateChange,
+  onTranscribeAndExecute,
   onSendAssistantMessage,
   onClearAssistantChat,
-  onSaveAssistantLlmConfig,
   onOpenMoveMoney,
   onOpenRoutineDialog,
   onToggleRoutine,
@@ -93,6 +110,7 @@ export function SimpleView({
   onOpenConnect,
 }: SimpleViewProps) {
   const [showChecks, setShowChecks] = useState(false);
+  const [activeTab, setActiveTab] = useState<SimpleSecondaryTab>("rules");
 
   const { rules, balances, piggyBanks, activeProposal, routines, auditLog, liveRates } =
     snapshot;
@@ -125,21 +143,24 @@ export function SimpleView({
     activeProposal?.checks.filter((c) => !c.passed) ?? [];
 
   return (
-    <div className="space-y-8">
-      {/* THE HERO MONOLITH — One bold sculptural focal point */}
-      <section aria-label="Patrimonio y estado del escudo" className="belo-vault rounded-2xl p-6 sm:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-6">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2.5">
-              <span className="text-sm font-medium text-white/75">
-                Patrimonio total disponible
+    <div className="space-y-6">
+      {/* COMPACT HERO VAULT STRIP — Calm context bar above the conversational AI canvas */}
+      <section
+        aria-label="Patrimonio y estado del escudo"
+        className="belo-vault rounded-2xl px-5 py-4 sm:px-6 sm:py-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-white/75">
+                Patrimonio disponible
               </span>
               <span
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium",
+                  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium",
                   rules.panicFrozen
-                    ? "bg-red-500/25 text-red-100 border border-red-300/30"
-                    : "bg-white/12 text-white/90 border border-white/15"
+                    ? "border border-red-300/30 bg-red-500/25 text-red-100"
+                    : "border border-white/15 bg-white/12 text-white/90"
                 )}
               >
                 <span
@@ -150,8 +171,8 @@ export function SimpleView({
                 />
                 {rules.panicFrozen ? "Agente congelado" : "Escudo activo"}
               </span>
-              {snapshot.mode === "beloMcpLive" && (
-                snapshot.oauthStatus.connected ? (
+              {snapshot.mode === "beloMcpLive" &&
+                (snapshot.oauthStatus.connected ? (
                   <button
                     type="button"
                     disabled={busy}
@@ -171,20 +192,19 @@ export function SimpleView({
                     <Wifi className="h-3 w-3" />
                     <span>Conectar Belo MCP</span>
                   </button>
-                )
-              )}
+                ))}
             </div>
-            <p className="text-4xl sm:text-[44px] font-semibold tracking-[-0.035em] text-white tabular-nums leading-tight">
+            <p className="text-3xl sm:text-4xl font-semibold tracking-[-0.03em] text-white tabular-nums leading-tight">
               USD {formatAmount(snapshot.totalUsdDisplay)}
             </p>
           </div>
 
-          {/* Quiet Daily Shield Gauge inside Vault */}
-          <div className="w-full sm:w-64 space-y-2 rounded-xl bg-black/20 p-3.5 border border-white/10">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-white/75">Presupuesto usado hoy</span>
+          {/* Compact Daily Shield Gauge */}
+          <div className="w-full sm:w-60 space-y-1.5 rounded-xl border border-white/12 bg-black/20 px-3.5 py-2.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-white/75">Presupuesto hoy</span>
               <span className="font-semibold text-white tabular-nums">
-                {dailyPct}%
+                {dailyPct}% · USD {formatAmount(dailySpent)} / {formatAmount(dailyLimit, 0)}
               </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
@@ -193,575 +213,301 @@ export function SimpleView({
                 style={{ width: `${dailyPct}%` }}
               />
             </div>
-            <div className="flex items-center justify-between text-[11px] text-white/75 tabular-nums">
-              <span>USD {formatAmount(dailySpent)} de USD {formatAmount(dailyLimit)}</span>
-              <span>Tope op: USD {formatAmount(perTxLimit, 0)}</span>
-            </div>
           </div>
         </div>
 
-        {/* Hairline Currency Strip inside Vault (replaces 4 separate SaaS cards) */}
-        <div className="mt-7 grid grid-cols-2 gap-4 border-t border-white/15 pt-5 sm:grid-cols-4">
+        {/* Hairline Currency Readout Strip */}
+        <div className="grid grid-cols-2 gap-3 border-t border-white/15 pt-3.5 sm:grid-cols-4">
           <div className="min-w-0">
-            <p className="text-xs text-white/70">Pesos argentinos</p>
-            <p className="mt-1 whitespace-nowrap text-[15px] sm:text-lg font-semibold text-white tabular-nums">
+            <p className="text-[11px] text-white/70">Pesos argentinos</p>
+            <p className="mt-0.5 whitespace-nowrap text-sm sm:text-base font-semibold text-white tabular-nums">
               {ars ? formatMoney(ars.amount, "ARS") : "$ 0,00"}
             </p>
           </div>
           <div className="min-w-0">
-            <p className="text-xs text-white/70">Dólares digitales</p>
-            <p className="mt-1 whitespace-nowrap text-[15px] sm:text-lg font-semibold text-white tabular-nums">
+            <p className="text-[11px] text-white/70">Dólares digitales</p>
+            <p className="mt-0.5 whitespace-nowrap text-sm sm:text-base font-semibold text-white tabular-nums">
               {usdc ? formatMoney(usdc.amount, "USDC") : "USD 0,00"}
             </p>
           </div>
           <div className="min-w-0">
-            <p className="text-xs text-white/70">Reales para Pix</p>
-            <p className="mt-1 whitespace-nowrap text-[15px] sm:text-lg font-semibold text-white tabular-nums">
+            <p className="text-[11px] text-white/70">Reales para Pix</p>
+            <p className="mt-0.5 whitespace-nowrap text-sm sm:text-base font-semibold text-white tabular-nums">
               {brl ? formatMoney(brl.amount, "BRL") : "R$ 0,00"}
             </p>
           </div>
           <div className="min-w-0">
-            <p className="text-xs text-white/70">Alcancías · 4,8% anual</p>
-            <p className="mt-1 whitespace-nowrap text-[15px] sm:text-lg font-semibold text-emerald-200 tabular-nums">
+            <p className="text-[11px] text-white/70">Alcancías · 4,8%</p>
+            <p className="mt-0.5 whitespace-nowrap text-sm sm:text-base font-semibold text-emerald-200 tabular-nums">
               USD {formatAmount(totalPiggyUsd)}
             </p>
           </div>
         </div>
       </section>
 
-      {/* Direct Manual Money Movement Strip (zero-jargon banking shortcuts) */}
-      <section aria-label="Mover plata directamente" className="space-y-2.5">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {[
-            {
-              tab: "convert" as const,
-              label: "Cambiar",
-              hint: "Pesos ↔ Dólares",
-              icon: ArrowLeftRight,
-            },
-            {
-              tab: "send" as const,
-              label: "Enviar",
-              hint: "@belotag o CVU",
-              icon: Send,
-            },
-            {
-              tab: "pix" as const,
-              label: "Pagar Pix",
-              hint: "Reales en Brasil",
-              icon: QrCode,
-            },
-            {
-              tab: "piggy" as const,
-              label: "Alcancía",
-              hint: "Ahorro 4,8% anual",
-              icon: PiggyBank,
-            },
-          ].map((action) => {
-            const Icon = action.icon;
-            return (
-              <button
-                key={action.tab}
-                type="button"
-                disabled={busy}
-                onClick={() => onOpenMoveMoney(action.tab)}
-                className="surface-sheet flex min-w-0 items-center gap-3 rounded-xl px-3.5 py-3 text-left transition-all hover:border-primary/45 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
-                  <Icon className="h-4 w-4" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold text-foreground leading-tight">
-                    {action.label}
-                  </span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
-                    {action.hint}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Live Belo Market Rates Strip (works with $0 funded) */}
-      <section
-        aria-label="Cotizaciones de Belo en vivo"
-        className="surface-sheet rounded-2xl p-4 sm:p-5 space-y-3"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">
-              Cotizaciones de Belo
-            </h2>
-            <span
-              className={cn(
-                "rounded-full px-2.5 py-0.5 text-[11px] font-medium",
-                liveRates?.isLive
-                  ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                  : liveRates
-                    ? "bg-muted text-muted-foreground"
-                    : "bg-secondary text-primary"
-              )}
+      {/* Compact Quick-Action Pills */}
+      <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-2">
+        {[
+          { tab: "convert" as const, label: "Cambiar", icon: ArrowLeftRight },
+          { tab: "send" as const, label: "Enviar", icon: Send },
+          { tab: "pix" as const, label: "Pagar Pix", icon: QrCode },
+          { tab: "piggy" as const, label: "Alcancía", icon: PiggyBank },
+        ].map((action) => {
+          const Icon = action.icon;
+          return (
+            <button
+              key={action.tab}
+              type="button"
+              disabled={busy}
+              onClick={() => onOpenMoveMoney(action.tab)}
+              className="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-card/85 px-3.5 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             >
-              {liveRates?.isLive
-                ? "En vivo · $0 requerido"
-                : liveRates
-                  ? "Referencia Demo"
-                  : "Sin fondear"}
-            </span>
-            {liveRates && (
-              <span className="text-[11px] text-muted-foreground tabular-nums">
-                {formatTimeShort(liveRates.fetchedAt)}
-              </span>
+              <Icon className="h-3.5 w-3.5 text-primary" />
+              <span>{action.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* CENTERPIECE: Modern Gemini / Claude Conversational Canvas + Integrated Voice Composer */}
+      <AssistantCopilotCard
+        configured={snapshot.assistantLlm.configured}
+        activeProposal={activeProposal}
+        messages={assistantMessages}
+        busy={busy}
+        voiceStatus={voiceStatus}
+        ttsEnabled={ttsEnabled}
+        isSpeaking={isSpeaking}
+        onToggleTts={onToggleTts}
+        onStopSpeaking={onStopSpeaking}
+        onRecordingStateChange={onRecordingStateChange}
+        onTranscribeAndExecute={onTranscribeAndExecute}
+        onSendMessage={onSendAssistantMessage}
+        onClearChat={onClearAssistantChat}
+        onOpenApproval={onOpenApproval}
+      />
+
+      {/* Active Proposal / Decision Receipt (shown directly when triggered) */}
+      {activeProposal && (
+        <section
+          aria-label="Propuesta actual del copiloto"
+          className="surface-sheet mx-auto w-full max-w-4xl overflow-hidden rounded-2xl"
+        >
+          <div
+            className={cn(
+              "flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-3 text-xs font-medium",
+              activeProposal.status === "blockedByPolicy" &&
+                "bg-red-500/10 text-red-800 dark:text-red-300",
+              activeProposal.status === "awaitingHumanApproval" &&
+                "bg-amber-500/10 text-amber-900 dark:text-amber-300",
+              activeProposal.status === "executed" &&
+                "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
             )}
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy || ratesLoading}
-            onClick={onRefreshLiveRates}
-            className="h-8 gap-1.5 text-xs shrink-0"
           >
-            <RefreshCw
-              className={cn("h-3.5 w-3.5", ratesLoading && "animate-spin")}
-            />
-            <span>
-              {liveRates ? "Actualizar" : "Ver cotizaciones en vivo"}
+            <span className="inline-flex items-center gap-1.5">
+              {activeProposal.status === "blockedByPolicy" && (
+                <Ban className="h-3.5 w-3.5" />
+              )}
+              {activeProposal.status === "awaitingHumanApproval" && (
+                <Clock className="h-3.5 w-3.5" />
+              )}
+              {activeProposal.status === "executed" && (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              )}
+              <span>{statusLabel(activeProposal.status).text}</span>
             </span>
-          </Button>
-        </div>
-
-        {liveRates && liveRates.rates.length > 0 ? (
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            {liveRates.rates.map((rate) => {
-              const isArs = rate.quoteCurrency === "ARS";
-              const askText = isArs
-                ? `$ ${formatAmount(rate.ask)}`
-                : `USD ${formatAmount(rate.ask)}`;
-              const bidText = isArs
-                ? `$ ${formatAmount(rate.bid)}`
-                : `USD ${formatAmount(rate.bid)}`;
-              return (
-                <div
-                  key={rate.pairCode}
-                  className="surface-well min-w-0 rounded-xl px-3 py-2.5 space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-1.5 min-w-0">
-                    <span className="truncate text-xs font-medium text-muted-foreground">
-                      {rate.label}
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] font-semibold text-primary">
-                      {rate.pairCode}
-                    </span>
-                  </div>
-                  <p className="truncate font-mono text-sm font-semibold text-foreground tabular-nums">
-                    {askText}
-                  </p>
-                  <p className="truncate text-[11px] text-muted-foreground tabular-nums">
-                    Venta {bidText}
-                  </p>
-                </div>
-              );
-            })}
+            <span className="font-mono text-[11px] opacity-80">
+              {activeProposal.quote.quoteId}
+            </span>
           </div>
-        ) : (
-          <p className="text-xs text-muted-foreground leading-relaxed">
-            Consulta precios reales de dólar digital, real Pix, Bitcoin y
-            Ethereum en Belo aunque tu cuenta tenga USD 0,00.
-          </p>
-        )}
-      </section>
 
-      {/* Main 2-Column Workspace */}
-      <div className="grid items-start gap-8 lg:grid-cols-12">
-        {/* Left Column: Unified AI Assistant + Sculpted Receipt + Borderless Activity Ledger */}
-        <div className="min-w-0 space-y-8 lg:col-span-7">
-          <AssistantCopilotCard
-            llmConfig={snapshot.assistantLlm}
-            activeProposal={activeProposal}
-            messages={assistantMessages}
-            busy={busy}
-            onSendMessage={onSendAssistantMessage}
-            onClearChat={onClearAssistantChat}
-            onSaveLlmConfig={onSaveAssistantLlmConfig}
-            onOpenApproval={onOpenApproval}
-          />
+          <div className="space-y-5 p-6">
+            <div className="space-y-1.5">
+              <h3 className="text-xl font-semibold tracking-tight text-foreground">
+                {activeProposal.plainTitle}
+              </h3>
+              <p className="max-w-[62ch] text-sm text-muted-foreground leading-relaxed">
+                {activeProposal.plainExplanation}
+              </p>
+            </div>
 
-          {/* Sculpted Proposal / Guardrail Decision Receipt (no nested cards) */}
-          {activeProposal && (
-            <section
-              aria-label="Propuesta actual del copiloto"
-              className="surface-sheet overflow-hidden rounded-2xl"
-            >
-              {/* Status Strip */}
-              <div
-                className={cn(
-                  "flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-3 text-xs font-medium",
-                  activeProposal.status === "blockedByPolicy" &&
-                    "bg-red-500/10 text-red-800 dark:text-red-300",
-                  activeProposal.status === "awaitingHumanApproval" &&
-                    "bg-amber-500/10 text-amber-900 dark:text-amber-300",
-                  activeProposal.status === "executed" &&
-                    "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
-                )}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  {activeProposal.status === "blockedByPolicy" && (
-                    <Ban className="h-3.5 w-3.5" />
+            <div className="grid gap-4 border-y border-border py-4 sm:grid-cols-3">
+              <div>
+                <p className="text-xs text-muted-foreground">Sale de tu cuenta</p>
+                <p className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
+                  {formatMoney(
+                    activeProposal.quote.sourceAmount,
+                    activeProposal.quote.sourceCurrency
                   )}
-                  {activeProposal.status === "awaitingHumanApproval" && (
-                    <Clock className="h-3.5 w-3.5" />
-                  )}
-                  {activeProposal.status === "executed" && (
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                  )}
-                  <span>{statusLabel(activeProposal.status).text}</span>
-                </span>
-                <span className="font-mono text-[11px] opacity-80">
-                  {activeProposal.quote.quoteId}
-                </span>
-              </div>
-
-              <div className="space-y-5 p-6">
-                <div className="space-y-1.5">
-                  <h3 className="text-xl font-semibold tracking-tight text-foreground">
-                    {activeProposal.plainTitle}
-                  </h3>
-                  <p className="max-w-[62ch] text-sm text-muted-foreground leading-relaxed">
-                    {activeProposal.plainExplanation}
-                  </p>
-                </div>
-
-                {/* Hairline 3-column summary (no nested box) */}
-                <div className="grid gap-4 border-y border-border py-4 sm:grid-cols-3">
-                  <div>
-                    <p className="text-xs text-muted-foreground">
-                      Sale de tu cuenta
-                    </p>
-                    <p className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
-                      {formatMoney(
-                        activeProposal.quote.sourceAmount,
-                        activeProposal.quote.sourceCurrency
-                      )}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground">
-                      Llega o se acredita
-                    </p>
-                    <p className="mt-0.5 text-base font-semibold text-primary tabular-nums">
-                      {formatMoney(
-                        activeProposal.quote.targetAmount,
-                        activeProposal.quote.targetCurrency
-                      )}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground">
-                      Comisión exacta
-                    </p>
-                    <p className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
-                      {Number.parseFloat(activeProposal.quote.feePercent) === 0
-                        ? "0,00% (Gratis)"
-                        : `${formatAmount(activeProposal.quote.feeAmountSource)} ${activeProposal.quote.sourceCurrency} (${activeProposal.quote.feePercent}%)`}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Failed checks surfaced directly when blocked */}
-                {failedChecks.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="text-xs font-semibold text-destructive">
-                      Motivo exacto del freno automático:
-                    </p>
-                    <ul className="divide-y divide-border border-y border-destructive/25 text-xs">
-                      {failedChecks.map((chk) => (
-                        <li key={chk.code} className="flex items-start gap-2 py-2.5">
-                          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
-                          <div>
-                            <span className="font-semibold text-foreground">
-                              {chk.label}:{" "}
-                            </span>
-                            <span className="text-muted-foreground">
-                              {chk.detail}
-                            </span>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* Progressive Disclosure for all 11 Rust Policy Checks */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowChecks((v) => !v)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xs"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5 text-success" />
-                    <span>
-                      {passedCount} de {totalCount} verificaciones en Rust
-                    </span>
-                    {showChecks ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-
-                  {showChecks && (
-                    <div className="mt-3 divide-y divide-border border-t border-border text-xs">
-                      {activeProposal.checks.map((chk) => (
-                        <div
-                          key={chk.code}
-                          className="flex items-start gap-2.5 py-2"
-                        >
-                          {chk.passed ? (
-                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
-                          ) : (
-                            <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
-                          )}
-                          <div>
-                            <span className="font-medium text-foreground">
-                              {chk.label}:{" "}
-                            </span>
-                            <span className="text-muted-foreground">
-                              {chk.detail}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Proposal Action Bar */}
-                {activeProposal.status === "awaitingHumanApproval" && (
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
-                    <Button onClick={onOpenApproval} disabled={busy}>
-                      <ShieldCheck className="h-4 w-4" />
-                      <span>Revisar y aprobar en Belo</span>
-                      <ArrowUpRight className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => onRejectProposal(activeProposal.id)}
-                    >
-                      Descartar
-                    </Button>
-                  </div>
-                )}
-
-                {activeProposal.status === "blockedByPolicy" && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-xs text-muted-foreground">
-                    <span>
-                      No se movió plata. Si quieres cambiar límites avanzados o
-                      habilitar otro riel, puedes hacerlo en Apartado Pro.
-                    </span>
-                    <Button variant="outline" size="sm" onClick={onOpenPro}>
-                      Ir a Apartado Pro
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          {/* Scheduled Recurring Routines (Sparks-style Proactive Payments & Savings) */}
-          <section
-            aria-label="Rutinas programadas"
-            className="surface-sheet rounded-2xl p-5 sm:p-6 space-y-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <CalendarClock className="h-4 w-4 shrink-0 text-primary" />
-                  <h2 className="text-base font-semibold tracking-tight text-foreground">
-                    Rutinas programadas
-                  </h2>
-                </div>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  Pagos o ahorros cotidianos con aviso push y confirmación humana.
                 </p>
               </div>
-              <Button
+              <div>
+                <p className="text-xs text-muted-foreground">
+                  Llega o se acredita
+                </p>
+                <p className="mt-0.5 text-base font-semibold text-primary tabular-nums">
+                  {formatMoney(
+                    activeProposal.quote.targetAmount,
+                    activeProposal.quote.targetCurrency
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">Comisión exacta</p>
+                <p className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
+                  {Number.parseFloat(activeProposal.quote.feePercent) === 0
+                    ? "0,00% (Gratis)"
+                    : `${formatAmount(activeProposal.quote.feeAmountSource)} ${activeProposal.quote.sourceCurrency} (${activeProposal.quote.feePercent}%)`}
+                </p>
+              </div>
+            </div>
+
+            {failedChecks.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-destructive">
+                  Motivo exacto del freno automático:
+                </p>
+                <ul className="divide-y divide-border border-y border-destructive/25 text-xs">
+                  {failedChecks.map((chk) => (
+                    <li key={chk.code} className="flex items-start gap-2 py-2.5">
+                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+                      <div>
+                        <span className="font-semibold text-foreground">
+                          {chk.label}:{" "}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {chk.detail}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div>
+              <button
                 type="button"
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onClick={onOpenRoutineDialog}
-                className="shrink-0"
+                onClick={() => setShowChecks((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xs"
               >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Nueva rutina</span>
-              </Button>
-            </div>
+                <ShieldCheck className="h-3.5 w-3.5 text-success" />
+                <span>
+                  {passedCount} de {totalCount} verificaciones de seguridad
+                </span>
+                {showChecks ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
 
-            {routines.length === 0 ? (
-              <div className="surface-well rounded-xl p-4 text-xs text-muted-foreground">
-                Aún no tienes rutinas programadas. Toca «Nueva rutina» o di por
-                voz: «Todos los lunes a viernes a las 7 pasale 5 dólares a
-                @sofia para pasajes».
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {routines.map((routine) => (
-                  <article
-                    key={routine.id}
-                    className={cn(
-                      "rounded-xl border border-border bg-background/60 p-3.5 space-y-2.5 transition-opacity",
-                      !routine.enabled && "opacity-70"
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-semibold text-foreground break-words">
-                            {routine.label}
-                          </h3>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
-                            <BellRing className="h-3 w-3 shrink-0" />
-                            <span>{routine.nextRunLabel}</span>
-                          </span>
-                        </div>
-                        <p className="text-xs text-muted-foreground tabular-nums break-words">
-                          <span className="font-semibold text-foreground">
-                            {formatMoney(routine.amount, routine.sourceCurrency)}
-                          </span>{" "}
-                          → {routine.recipientLabel}
-                        </p>
-                      </div>
-                      <Switch
-                        checked={routine.enabled}
-                        aria-label={`Activar rutina ${routine.label}`}
-                        onCheckedChange={(checked) =>
-                          onToggleRoutine(routine.id, checked)
-                        }
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-2.5">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        disabled={busy || !routine.enabled}
-                        onClick={() => onTriggerRoutine(routine.id)}
-                        className="h-8 text-xs"
-                      >
-                        <Play className="h-3 w-3" />
-                        <span>Probar ahora</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy || !routine.enabled}
-                        onClick={() => onSkipRoutineToday(routine.id)}
-                        className="h-8 text-xs"
-                      >
-                        <SkipForward className="h-3.5 w-3.5" />
-                        <span>Omitir hoy</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy}
-                        aria-label={`Eliminar rutina ${routine.label}`}
-                        onClick={() => onDeleteRoutine(routine.id)}
-                        className="ml-auto h-8 px-2 text-muted-foreground hover:text-destructive"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Borderless Hairline Activity Ledger directly on canvas */}
-          <section className="space-y-3 pt-1">
-            <div className="flex items-baseline justify-between">
-              <h2 className="text-base font-semibold tracking-tight text-foreground">
-                Actividad reciente
-              </h2>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {auditLog.length} movimientos registrados
-              </span>
-            </div>
-
-            {auditLog.length === 0 ? (
-              <div className="surface-well rounded-xl p-4 text-xs text-muted-foreground">
-                No hay movimientos registrados en esta cuenta todavía.
-              </div>
-            ) : (
-              <div className="divide-y divide-border border-y border-border">
-                {auditLog.map((entry) => {
-                  const meta = statusLabel(entry.status);
-                  const dotColor =
-                    entry.status === "executed"
-                      ? "bg-success"
-                      : entry.status === "blockedByPolicy"
-                        ? "bg-destructive"
-                        : "bg-muted-foreground";
-                  return (
-                    <article
-                      key={entry.id}
-                      className="flex flex-col gap-2 py-4 sm:flex-row sm:items-start sm:justify-between"
+              {showChecks && (
+                <div className="mt-3 divide-y divide-border border-t border-border text-xs">
+                  {activeProposal.checks.map((chk) => (
+                    <div
+                      key={chk.code}
+                      className="flex items-start gap-2.5 py-2"
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span
-                            aria-hidden="true"
-                            className={cn("h-2 w-2 rounded-full shrink-0", dotColor)}
-                          />
-                          <h3 className="text-sm font-semibold text-foreground">
-                            {entry.actionTitle}
-                          </h3>
-                        </div>
-                        <p className="max-w-[58ch] pl-4 text-xs text-muted-foreground leading-relaxed">
-                          {entry.plainExplanation}
-                        </p>
-                        <p className="pl-4 text-[11px] text-muted-foreground">
-                          {meta.text} — {entry.approvalMethod}
-                        </p>
+                      {chk.passed ? (
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
+                      ) : (
+                        <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+                      )}
+                      <div>
+                        <span className="font-medium text-foreground">
+                          {chk.label}:{" "}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {chk.detail}
+                        </span>
                       </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
-                      <div className="pl-4 text-left sm:pl-0 sm:text-right shrink-0">
-                        <p className="text-sm font-semibold text-foreground tabular-nums">
-                          {entry.amountDisplay}
-                        </p>
-                        <p className="text-xs text-muted-foreground tabular-nums">
-                          {entry.feeDisplay}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-                          {formatTimeShort(entry.timestamp)}
-                        </p>
-                      </div>
-                    </article>
-                  );
-                })}
+            {activeProposal.status === "awaitingHumanApproval" && (
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <Button onClick={onOpenApproval} disabled={busy}>
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>Revisar y aprobar en Belo</span>
+                  <ArrowUpRight className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => onRejectProposal(activeProposal.id)}
+                >
+                  Descartar
+                </Button>
               </div>
             )}
-          </section>
+
+            {activeProposal.status === "blockedByPolicy" && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-xs text-muted-foreground">
+                <span>
+                  No se movió plata. Si quieres cambiar límites avanzados o
+                  habilitar otro riel, puedes hacerlo en Apartado Pro.
+                </span>
+                <Button variant="outline" size="sm" onClick={onOpenPro}>
+                  Ir a Apartado Pro
+                </Button>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* ORGANIZED SECONDARY MODULES BELOW CHAT IN CLEAN TABS */}
+      <section
+        aria-label="Controles y seguimiento en Modo Simple"
+        className="mx-auto w-full max-w-4xl space-y-4 border-t border-border pt-6"
+      >
+        <div
+          role="tablist"
+          aria-label="Herramientas de Modo Simple"
+          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-2xl border border-border bg-card/75 p-1"
+        >
+          {(
+            [
+              { id: "rules", label: "Tus reglas" },
+              {
+                id: "routines",
+                label: `Rutinas y alcancías (${routines.length})`,
+              },
+              { id: "rates", label: "Cotizaciones" },
+              { id: "activity", label: `Actividad y guía (${auditLog.length})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={cn(
+                "rounded-xl px-3.5 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeTab === tab.id
+                  ? "bg-[#5b21b6] text-white dark:bg-[#6d28d9] dark:text-white"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
-        {/* Right Control Column: Rules + Piggy Banks + Migrate Without Fear */}
-        <div className="min-w-0 space-y-8 lg:col-span-5">
-          {/* Clear Rules Sheet */}
-          <section className="surface-sheet rounded-2xl p-6 space-y-1">
+        {/* TAB 1: Clear Rules */}
+        {activeTab === "rules" && (
+          <div className="surface-sheet rounded-2xl p-6 space-y-1">
             <div className="pb-3">
-              <h2 className="text-base font-semibold tracking-tight text-foreground">
+              <h3 className="text-base font-semibold tracking-tight text-foreground">
                 Tus reglas claras
-              </h2>
+              </h3>
               <p className="mt-1 text-xs text-muted-foreground">
-                Define hasta dónde puede proponer el agente.
+                Define hasta dónde puede proponer el asistente.
               </p>
             </div>
 
@@ -877,120 +623,393 @@ export function SimpleView({
                 </span>
               </div>
             </div>
-          </section>
+          </div>
+        )}
 
-          {/* Piggy Banks (Clean hairline list, no card clutter) */}
-          <section className="space-y-3 px-1">
-            <h2 className="text-base font-semibold tracking-tight text-foreground">
-              Tus alcancías activas
-            </h2>
-            {piggyBanks.length === 0 ? (
-              <div className="surface-well rounded-xl p-4 text-xs text-muted-foreground">
-                Sin alcancías activas en esta cuenta por ahora.
+        {/* TAB 2: Scheduled Routines & Piggy Banks */}
+        {activeTab === "routines" && (
+          <div className="grid gap-6 lg:grid-cols-12">
+            <div className="surface-sheet rounded-2xl p-5 sm:p-6 space-y-4 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <CalendarClock className="h-4 w-4 shrink-0 text-primary" />
+                    <h3 className="text-base font-semibold tracking-tight text-foreground">
+                      Rutinas programadas
+                    </h3>
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Pagos o ahorros con aviso push y aprobación humana.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={onOpenRoutineDialog}
+                  className="shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Nueva rutina</span>
+                </Button>
               </div>
-            ) : (
-              <div className="divide-y divide-border border-y border-border">
-                {piggyBanks.map((pb) => {
-                  const bal = Number.parseFloat(pb.balance);
-                  const goal = Number.parseFloat(pb.goal);
-                  const pct =
-                    goal > 0 ? Math.min(100, Math.round((bal / goal) * 100)) : 0;
-                  return (
-                    <div key={pb.id} className="space-y-2 py-3.5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-sm font-semibold text-foreground">
-                          {pb.name}
-                        </span>
-                        <span className="text-xs font-medium text-success tabular-nums">
-                          {pb.annualYieldPercent}% anual
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-primary transition-all duration-300"
-                          style={{ width: `${pct}%` }}
+
+              {routines.length === 0 ? (
+                <div className="surface-well rounded-xl p-4 text-xs text-muted-foreground">
+                  Aún no tienes rutinas programadas. Toca «Nueva rutina» o pídele al asistente crear una.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {routines.map((routine) => (
+                    <article
+                      key={routine.id}
+                      className={cn(
+                        "rounded-xl border border-border bg-background/60 p-3.5 space-y-2.5 transition-opacity",
+                        !routine.enabled && "opacity-70"
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-sm font-semibold text-foreground break-words">
+                              {routine.label}
+                            </h4>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
+                              <BellRing className="h-3 w-3 shrink-0" />
+                              <span>{routine.nextRunLabel}</span>
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground tabular-nums break-words">
+                            <span className="font-semibold text-foreground">
+                              {formatMoney(routine.amount, routine.sourceCurrency)}
+                            </span>{" "}
+                            → {routine.recipientLabel}
+                          </p>
+                        </div>
+                        <Switch
+                          checked={routine.enabled}
+                          aria-label={`Activar rutina ${routine.label}`}
+                          onCheckedChange={(checked) =>
+                            onToggleRoutine(routine.id, checked)
+                          }
                         />
                       </div>
-                      <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
-                        <span>
-                          USD {formatAmount(bal)} de USD {formatAmount(goal)}
-                        </span>
-                        <span>{pct}%</span>
+
+                      <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-2.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={busy || !routine.enabled}
+                          onClick={() => onTriggerRoutine(routine.id)}
+                          className="h-8 text-xs"
+                        >
+                          <Play className="h-3 w-3" />
+                          <span>Probar ahora</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy || !routine.enabled}
+                          onClick={() => onSkipRoutineToday(routine.id)}
+                          className="h-8 text-xs"
+                        >
+                          <SkipForward className="h-3.5 w-3.5" />
+                          <span>Omitir hoy</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          aria-label={`Eliminar rutina ${routine.label}`}
+                          onClick={() => onDeleteRoutine(routine.id)}
+                          className="ml-auto h-8 px-2 text-muted-foreground hover:text-destructive"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
                       </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="surface-sheet rounded-2xl p-5 sm:p-6 space-y-3 lg:col-span-5">
+              <h3 className="text-base font-semibold tracking-tight text-foreground">
+                Tus alcancías activas
+              </h3>
+              {piggyBanks.length === 0 ? (
+                <div className="surface-well rounded-xl p-4 text-xs text-muted-foreground">
+                  Sin alcancías activas en esta cuenta por ahora.
+                </div>
+              ) : (
+                <div className="divide-y divide-border border-y border-border">
+                  {piggyBanks.map((pb) => {
+                    const bal = Number.parseFloat(pb.balance);
+                    const goal = Number.parseFloat(pb.goal);
+                    const pct =
+                      goal > 0 ? Math.min(100, Math.round((bal / goal) * 100)) : 0;
+                    return (
+                      <div key={pb.id} className="space-y-2 py-3.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-sm font-semibold text-foreground">
+                            {pb.name}
+                          </span>
+                          <span className="text-xs font-medium text-success tabular-nums">
+                            {pb.annualYieldPercent}% anual
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div
+                            className="h-full rounded-full bg-primary transition-all duration-300"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
+                          <span>
+                            USD {formatAmount(bal)} de USD {formatAmount(goal)}
+                          </span>
+                          <span>{pct}%</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: Live Market Rates */}
+        {activeTab === "rates" && (
+          <div className="surface-sheet rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h3 className="text-base font-semibold text-foreground">
+                  Cotizaciones de Belo
+                </h3>
+                <span
+                  className={cn(
+                    "rounded-full px-2.5 py-0.5 text-[11px] font-medium",
+                    liveRates?.isLive
+                      ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                      : liveRates
+                        ? "bg-muted text-muted-foreground"
+                        : "bg-secondary text-primary"
+                  )}
+                >
+                  {liveRates?.isLive
+                    ? "En vivo · $0 requerido"
+                    : liveRates
+                      ? "Referencia Demo"
+                      : "Sin fondear"}
+                </span>
+                {liveRates && (
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    {formatTimeShort(liveRates.fetchedAt)}
+                  </span>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy || ratesLoading}
+                onClick={onRefreshLiveRates}
+                className="h-8 gap-1.5 text-xs shrink-0"
+              >
+                <RefreshCw
+                  className={cn("h-3.5 w-3.5", ratesLoading && "animate-spin")}
+                />
+                <span>
+                  {liveRates ? "Actualizar" : "Ver cotizaciones en vivo"}
+                </span>
+              </Button>
+            </div>
+
+            {liveRates && liveRates.rates.length > 0 ? (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {liveRates.rates.map((rate) => {
+                  const isArs = rate.quoteCurrency === "ARS";
+                  const askText = isArs
+                    ? `$ ${formatAmount(rate.ask)}`
+                    : `USD ${formatAmount(rate.ask)}`;
+                  const bidText = isArs
+                    ? `$ ${formatAmount(rate.bid)}`
+                    : `USD ${formatAmount(rate.bid)}`;
+                  return (
+                    <div
+                      key={rate.pairCode}
+                      className="surface-well min-w-0 rounded-xl px-3 py-2.5 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-1.5 min-w-0">
+                        <span className="truncate text-xs font-medium text-muted-foreground">
+                          {rate.label}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] font-semibold text-primary">
+                          {rate.pairCode}
+                        </span>
+                      </div>
+                      <p className="truncate font-mono text-sm font-semibold text-foreground tabular-nums">
+                        {askText}
+                      </p>
+                      <p className="truncate text-[11px] text-muted-foreground tabular-nums">
+                        Venta {bidText}
+                      </p>
                     </div>
                   );
                 })}
               </div>
-            )}
-          </section>
-
-          {/* Migrar a Belo sin miedo */}
-          <section className="surface-sheet rounded-2xl p-6 space-y-4">
-            <div>
-              <h2 className="text-base font-semibold tracking-tight text-foreground">
-                Migrar a Belo sin miedo
-              </h2>
-              <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
-                Pensado para quien viene de un banco tradicional y no quiere
-                verse frente a una cabina de avión.
+            ) : (
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Consulta precios reales de dólar digital, real Pix, Bitcoin y
+                Ethereum en Belo aunque tu cuenta tenga USD 0,00.
               </p>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: Activity Ledger & Migrate Without Fear */}
+        {activeTab === "activity" && (
+          <div className="grid gap-6 lg:grid-cols-12">
+            <div className="space-y-3 lg:col-span-7">
+              <div className="flex items-baseline justify-between">
+                <h3 className="text-base font-semibold tracking-tight text-foreground">
+                  Actividad reciente
+                </h3>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {auditLog.length} movimientos registrados
+                </span>
+              </div>
+
+              {auditLog.length === 0 ? (
+                <div className="surface-well rounded-xl p-4 text-xs text-muted-foreground">
+                  No hay movimientos registrados en esta cuenta todavía.
+                </div>
+              ) : (
+                <div className="divide-y divide-border border-y border-border">
+                  {auditLog.map((entry) => {
+                    const meta = statusLabel(entry.status);
+                    const dotColor =
+                      entry.status === "executed"
+                        ? "bg-success"
+                        : entry.status === "blockedByPolicy"
+                          ? "bg-destructive"
+                          : "bg-muted-foreground";
+                    return (
+                      <article
+                        key={entry.id}
+                        className="flex flex-col gap-2 py-4 sm:flex-row sm:items-start sm:justify-between"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                "h-2 w-2 rounded-full shrink-0",
+                                dotColor
+                              )}
+                            />
+                            <h4 className="text-sm font-semibold text-foreground">
+                              {entry.actionTitle}
+                            </h4>
+                          </div>
+                          <p className="max-w-[58ch] pl-4 text-xs text-muted-foreground leading-relaxed">
+                            {entry.plainExplanation}
+                          </p>
+                          <p className="pl-4 text-[11px] text-muted-foreground">
+                            {meta.text} — {entry.approvalMethod}
+                          </p>
+                        </div>
+
+                        <div className="pl-4 text-left sm:pl-0 sm:text-right shrink-0">
+                          <p className="text-sm font-semibold text-foreground tabular-nums">
+                            {entry.amountDisplay}
+                          </p>
+                          <p className="text-xs text-muted-foreground tabular-nums">
+                            {entry.feeDisplay}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                            {formatTimeShort(entry.timestamp)}
+                          </p>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            <ol className="space-y-3 text-xs">
-              <li className="flex items-start gap-3">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary font-semibold text-secondary-foreground tabular-nums">
-                  1
-                </span>
-                <div>
-                  <p className="font-semibold text-foreground">
-                    Trae pesos desde tu banco o billetera
-                  </p>
-                  <p className="text-muted-foreground">
-                    Transfieres a tu CVU de Belo como cualquier cuenta local.
-                  </p>
-                </div>
-              </li>
-              <li className="flex items-start gap-3">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary font-semibold text-secondary-foreground tabular-nums">
-                  2
-                </span>
-                <div>
-                  <p className="font-semibold text-foreground">
-                    Aparta un porcentaje automático en alcancía
-                  </p>
-                  <p className="text-muted-foreground">
-                    Sin elegir redes ni gráficos: dólares digitales rindiendo
-                    todos los días.
-                  </p>
-                </div>
-              </li>
-              <li className="flex items-start gap-3">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary font-semibold text-secondary-foreground tabular-nums">
-                  3
-                </span>
-                <div>
-                  <p className="font-semibold text-foreground">
-                    Aprueba con un clic y tu código por correo
-                  </p>
-                  <p className="text-muted-foreground">
-                    Nada sale de tu cuenta sin tu confirmación final en Belo.
-                  </p>
-                </div>
-              </li>
-            </ol>
+            <div className="surface-sheet rounded-2xl p-6 space-y-4 lg:col-span-5 h-fit">
+              <div>
+                <h3 className="text-base font-semibold tracking-tight text-foreground">
+                  Migrar a Belo sin miedo
+                </h3>
+                <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
+                  Pensado para quien viene de un banco tradicional y no quiere
+                  verse frente a una cabina de avión.
+                </p>
+              </div>
 
-            <Button
-              className="w-full"
-              variant="secondary"
-              disabled={busy}
-              onClick={onSimulateSalary}
-            >
-              <span>Simular cobro de sueldo ($250.000 ARS)</span>
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </section>
-        </div>
-      </div>
+              <ol className="space-y-3 text-xs">
+                <li className="flex items-start gap-3">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary font-semibold text-secondary-foreground tabular-nums">
+                    1
+                  </span>
+                  <div>
+                    <p className="font-semibold text-foreground">
+                      Trae pesos desde tu banco o billetera
+                    </p>
+                    <p className="text-muted-foreground">
+                      Transfieres a tu CVU de Belo como cualquier cuenta local.
+                    </p>
+                  </div>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary font-semibold text-secondary-foreground tabular-nums">
+                    2
+                  </span>
+                  <div>
+                    <p className="font-semibold text-foreground">
+                      Aparta un porcentaje automático en alcancía
+                    </p>
+                    <p className="text-muted-foreground">
+                      Sin elegir redes ni gráficos: dólares digitales rindiendo
+                      todos los días.
+                    </p>
+                  </div>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary font-semibold text-secondary-foreground tabular-nums">
+                    3
+                  </span>
+                  <div>
+                    <p className="font-semibold text-foreground">
+                      Aprueba con un clic y tu código por correo
+                    </p>
+                    <p className="text-muted-foreground">
+                      Nada sale de tu cuenta sin tu confirmación final en Belo.
+                    </p>
+                  </div>
+                </li>
+              </ol>
+
+              <Button
+                className="w-full"
+                variant="secondary"
+                disabled={busy}
+                onClick={onSimulateSalary}
+              >
+                <span>Simular cobro de sueldo ($250.000 ARS)</span>
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

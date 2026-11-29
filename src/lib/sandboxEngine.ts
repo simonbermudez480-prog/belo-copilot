@@ -494,11 +494,18 @@ const state: SandboxMemory = {
   },
   assistantLlm: {
     provider: "rustOnly",
-    model: "gemini-2.5-flash-lite",
+    model: "gemini-3.5-flash-lite",
+    fallbackModels: [
+      "gemini-3.5-flash",
+      "gemini-3.1-flash-lite",
+      "gemini-3.6-flash",
+      "gemini-flash-lite-latest",
+      "gemini-2.5-flash-lite",
+    ],
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/models",
     configured: false,
     apiKeyPreview: null,
-    providerLabel: "Motor Rust (11 reglas)",
+    providerLabel: "Asistente belo · Sin conexión",
   } satisfies AssistantLlmConfigView,
 };
 
@@ -1830,22 +1837,22 @@ export const sandboxEngine = {
     const configured =
       req.provider !== "rustOnly" && (Boolean(cleanedKey || preview) || isLocalUrl);
 
-    const providerName =
-      req.provider === "gemini"
-        ? "Gemini + Motor Rust"
-        : req.provider === "openAiCompatible"
-          ? "OpenAI / Compatible + Motor Rust"
-          : "Motor Rust (11 reglas)";
+    const nextModel = req.model.trim() || "gemini-3.5-flash-lite";
+    const fallbackModels =
+      req.fallbackModels && req.fallbackModels.length > 0
+        ? req.fallbackModels
+        : state.assistantLlm.fallbackModels;
 
     state.assistantLlm = {
       provider: req.provider,
-      model: req.model.trim() || "gemini-2.5-flash-lite",
+      model: nextModel,
+      fallbackModels,
       baseUrl: req.baseUrl.trim() || state.assistantLlm.baseUrl,
       configured,
       apiKeyPreview: req.clearApiKey ? null : preview,
       providerLabel: configured
-        ? `${providerName} (${req.model.trim() || "gemini-2.5-flash-lite"})`
-        : "Motor Rust (11 reglas)",
+        ? "Asistente belo"
+        : "Asistente belo · Sin conexión",
     };
 
     recordTrace(
@@ -1953,7 +1960,7 @@ export const sandboxEngine = {
       ) {
         category = "security";
         replies.push(
-          "Por tu seguridad en Rust, el código OTP humano de Belo es obligatorio y nunca puede desactivarse automáticamente."
+          "Por tu seguridad, el código OTP humano de Belo es obligatorio y nunca puede desactivarse automáticamente."
         );
         actionsTaken.push({
           tool: "policy_guard",
@@ -2402,19 +2409,25 @@ export const sandboxEngine = {
       replyText: replies.join("\n"),
       category,
       engineUsed: "rustDeterministic",
-      providerLabel: state.assistantLlm.providerLabel,
+      providerLabel: "Asistente belo · Sin conexión",
       actionsTaken,
       uiEffect,
       snapshot: buildSnapshot(),
     };
   },
 
-  executeVoiceCommand(transcript: string): VoiceExecutionResult {
-    const turn = this.assistantChat(transcript, []);
+  executeVoiceCommand(
+    transcript: string,
+    history: AssistantHistoryMessage[] = []
+  ): VoiceExecutionResult {
+    const turn = this.assistantChat(transcript, history);
     return {
       transcript: transcript.trim(),
       category: turn.category,
+      engineUsed: turn.engineUsed,
+      providerLabel: turn.providerLabel,
       replyText: turn.replyText,
+      actionsTaken: turn.actionsTaken,
       uiEffect: turn.uiEffect,
       snapshot: turn.snapshot,
     };

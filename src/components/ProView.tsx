@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Check, Copy, KeyRound, RefreshCw, Shield, Terminal, Wifi } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Copy, KeyRound, RefreshCw, Shield, Sparkles, Terminal, Wifi } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -12,12 +12,14 @@ import {
   statusLabel,
 } from "@/lib/format";
 import type {
+  AssistantLlmProvider,
   Currency,
   DashboardSnapshot,
   LocalMcpCredentials,
   LocalMcpScope,
   PaymentRail,
   RuleUpdateRequest,
+  SaveAssistantLlmConfigRequest,
 } from "@/types/belo";
 import { cn } from "@/lib/utils";
 
@@ -28,6 +30,7 @@ interface ProViewProps {
   onSetLocalMcpScope: (scope: LocalMcpScope) => void;
   onRotateLocalMcpToken: () => void;
   onGetLocalMcpCredentials: () => Promise<LocalMcpCredentials>;
+  onSaveAssistantLlmConfig: (req: SaveAssistantLlmConfigRequest) => Promise<void>;
   onOpenConnect: () => void;
 }
 
@@ -42,6 +45,18 @@ const ALL_RAILS: PaymentRail[] = [
 
 const ALL_CURRENCIES: Currency[] = ["ARS", "USDC", "USDT", "BRL", "BTC", "ETH"];
 
+const DEFAULT_BASE_BY_PROVIDER: Record<AssistantLlmProvider, string> = {
+  rustOnly: "https://generativelanguage.googleapis.com/v1beta/models",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/models",
+  openAiCompatible: "https://api.openai.com/v1/chat/completions",
+};
+
+const DEFAULT_MODEL_BY_PROVIDER: Record<AssistantLlmProvider, string> = {
+  rustOnly: "gemini-3.1-flash-lite",
+  gemini: "gemini-3.1-flash-lite",
+  openAiCompatible: "google/gemini-2.5-flash-lite",
+};
+
 export function ProView({
   snapshot,
   onUpdateRules,
@@ -49,14 +64,68 @@ export function ProView({
   onSetLocalMcpScope,
   onRotateLocalMcpToken,
   onGetLocalMcpCredentials,
+  onSaveAssistantLlmConfig,
   onOpenConnect,
 }: ProViewProps) {
-  const { rules, mcpTraces, auditLog, oauthStatus, contacts, localMcpStatus } =
+  const { rules, mcpTraces, auditLog, oauthStatus, contacts, localMcpStatus, assistantLlm } =
     snapshot;
   const maxFee = Number.parseFloat(rules.maxFeePercent);
   const [copiedField, setCopiedField] = useState<"json" | "token" | null>(null);
   const [showConfigPreview, setShowConfigPreview] = useState(false);
   const [configJsonPreview, setConfigJsonPreview] = useState<string | null>(null);
+
+  const [llmProvider, setLlmProvider] = useState<AssistantLlmProvider>(assistantLlm.provider);
+  const [llmModel, setLlmModel] = useState(assistantLlm.model);
+  const [llmFallbacks, setLlmFallbacks] = useState(
+    (assistantLlm.fallbackModels ?? []).join(", ")
+  );
+  const [llmBaseUrl, setLlmBaseUrl] = useState(assistantLlm.baseUrl);
+  const [llmApiKey, setLlmApiKey] = useState("");
+  const [llmError, setLlmError] = useState<string | null>(null);
+  const [llmSaving, setLlmSaving] = useState(false);
+
+  useEffect(() => {
+    setLlmProvider(assistantLlm.provider);
+    setLlmModel(assistantLlm.model);
+    setLlmFallbacks((assistantLlm.fallbackModels ?? []).join(", "));
+    setLlmBaseUrl(assistantLlm.baseUrl);
+    setLlmApiKey("");
+  }, [assistantLlm]);
+
+  const handleLlmProviderChange = (next: AssistantLlmProvider) => {
+    setLlmProvider(next);
+    setLlmError(null);
+    if (llmModel === DEFAULT_MODEL_BY_PROVIDER[llmProvider] || !llmModel.trim()) {
+      setLlmModel(DEFAULT_MODEL_BY_PROVIDER[next]);
+    }
+    if (llmBaseUrl === DEFAULT_BASE_BY_PROVIDER[llmProvider] || !llmBaseUrl.trim()) {
+      setLlmBaseUrl(DEFAULT_BASE_BY_PROVIDER[next]);
+    }
+  };
+
+  const handleSaveLlm = async (clearApiKey = false) => {
+    setLlmError(null);
+    setLlmSaving(true);
+    try {
+      const parsedFallbacks = llmFallbacks
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await onSaveAssistantLlmConfig({
+        provider: clearApiKey ? "rustOnly" : llmProvider,
+        model: llmModel.trim() || DEFAULT_MODEL_BY_PROVIDER[llmProvider],
+        fallbackModels: parsedFallbacks,
+        baseUrl: llmBaseUrl.trim() || DEFAULT_BASE_BY_PROVIDER[llmProvider],
+        apiKey: clearApiKey ? null : llmApiKey.trim() || null,
+        clearApiKey,
+      });
+      setLlmApiKey("");
+    } catch (err) {
+      setLlmError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLlmSaving(false);
+    }
+  };
 
   const handleCopyCredentials = async (kind: "json" | "token") => {
     try {
@@ -455,6 +524,199 @@ export function ProView({
               descongelar el escudo.
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Advanced AI Provider & Fallback Cascade (kept out of Simple Mode) */}
+      <section
+        aria-label="Motor de IA y cascada de modelos"
+        className="surface-sheet min-w-0 rounded-2xl p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Sparkles className="h-4 w-4 text-primary shrink-0" />
+              <h3 className="text-base font-semibold text-foreground">
+                Motor de IA y cascada de modelos (avanzado)
+              </h3>
+              <Badge variant={assistantLlm.configured ? "success" : "secondary"}>
+                {assistantLlm.configured ? "Cascada IA activa" : "Solo sin conexión"}
+              </Badge>
+            </div>
+            <p className="max-w-[72ch] text-xs text-muted-foreground leading-relaxed">
+              Configuración técnica separada del Modo Simple. Si el modelo principal
+              alcanza cuota o falla, Rust avanza automáticamente por toda la cascada
+              de respaldo sin exponérselo al usuario final y manteniendo inviolables
+              las 11 reglas + OTP.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-xs">
+          {(
+            [
+              { id: "gemini", label: "Proveedor Google AI (Gemini)" },
+              { id: "openAiCompatible", label: "OpenAI / Compatible / Local" },
+              { id: "rustOnly", label: "Solo modo sin conexión (Rust)" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => handleLlmProviderChange(opt.id)}
+              className={cn(
+                "rounded-xl border px-3.5 py-2.5 text-left font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                llmProvider === opt.id
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-background/70 text-foreground hover:border-primary/40"
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {llmProvider !== "rustOnly" && (
+          <div className="space-y-3 text-xs">
+            {llmProvider === "openAiCompatible" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Presets rápidos:
+                </span>
+                {(
+                  [
+                    {
+                      label: "OpenRouter (Cascada)",
+                      base: "https://openrouter.ai/api/v1/chat/completions",
+                      model: "google/gemini-2.5-flash-lite",
+                      fallbacks:
+                        "nvidia/nemotron-3.5-lightning:free, qwen/qwen3.5-flash-02-23, qwen/qwen3.7-flash",
+                    },
+                    {
+                      label: "OpenAI",
+                      base: "https://api.openai.com/v1/chat/completions",
+                      model: "gpt-4o-mini",
+                      fallbacks: "gpt-4.1-mini",
+                    },
+                    {
+                      label: "Ollama local",
+                      base: "http://127.0.0.1:11434/v1/chat/completions",
+                      model: "llama3.1:8b",
+                      fallbacks: "",
+                    },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setLlmBaseUrl(preset.base);
+                      setLlmModel(preset.model);
+                      setLlmFallbacks(preset.fallbacks);
+                    }}
+                    className="rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1">
+                <span className="block font-medium text-muted-foreground">
+                  Modelo principal
+                </span>
+                <input
+                  type="text"
+                  value={llmModel}
+                  onChange={(e) => setLlmModel(e.target.value)}
+                  placeholder={DEFAULT_MODEL_BY_PROVIDER[llmProvider]}
+                  className="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="block font-medium text-muted-foreground">
+                  API Key (solo en backend Rust)
+                </span>
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                  <input
+                    type="password"
+                    value={llmApiKey}
+                    onChange={(e) => setLlmApiKey(e.target.value)}
+                    placeholder={
+                      assistantLlm.apiKeyPreview
+                        ? `Guardada (${assistantLlm.apiKeyPreview})`
+                        : "Pega tu clave o déjala vacía si es endpoint local"
+                    }
+                    className="h-9 w-full rounded-lg border border-border bg-background pl-8 pr-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </div>
+              </label>
+
+              <label className="space-y-1 sm:col-span-2">
+                <span className="block font-medium text-muted-foreground">
+                  Cascada de respaldo (modelos en orden separados por coma)
+                </span>
+                <input
+                  type="text"
+                  value={llmFallbacks}
+                  onChange={(e) => setLlmFallbacks(e.target.value)}
+                  placeholder="gemini-3.1-flash-lite, gemini-3.5-flash, gemini-2.5-flash-lite"
+                  className="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-[11px] text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </label>
+
+              <label className="space-y-1 sm:col-span-2">
+                <span className="block font-medium text-muted-foreground">
+                  Endpoint HTTPS o local (Ollama / LM Studio)
+                </span>
+                <input
+                  type="text"
+                  value={llmBaseUrl}
+                  onChange={(e) => setLlmBaseUrl(e.target.value)}
+                  placeholder={DEFAULT_BASE_BY_PROVIDER[llmProvider]}
+                  className="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-[11px] text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {llmError && (
+          <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {llmError}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <Button
+            type="button"
+            size="sm"
+            disabled={llmSaving}
+            onClick={() => {
+              void handleSaveLlm(false);
+            }}
+            className="h-8 bg-[#5b21b6] text-white hover:bg-[#4c1d95] dark:bg-[#6d28d9] dark:text-white dark:hover:bg-[#5b21b6] text-xs"
+          >
+            {llmSaving ? "Guardando..." : "Aplicar configuración"}
+          </Button>
+          {assistantLlm.apiKeyPreview && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={llmSaving}
+              onClick={() => {
+                void handleSaveLlm(true);
+              }}
+              className="h-8 text-xs text-destructive"
+            >
+              Borrar clave
+            </Button>
+          )}
         </div>
       </section>
 

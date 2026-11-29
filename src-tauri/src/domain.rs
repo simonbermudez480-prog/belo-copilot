@@ -506,9 +506,9 @@ pub enum AssistantLlmProvider {
 impl AssistantLlmProvider {
     pub fn display_name(&self) -> &'static str {
         match self {
-            AssistantLlmProvider::RustOnly => "Motor Rust (11 reglas)",
-            AssistantLlmProvider::Gemini => "Gemini + Motor Rust",
-            AssistantLlmProvider::OpenAiCompatible => "OpenAI / Compatible + Motor Rust",
+            AssistantLlmProvider::RustOnly => "Modo sin conexión",
+            AssistantLlmProvider::Gemini => "Proveedor Google AI",
+            AssistantLlmProvider::OpenAiCompatible => "Proveedor compatible OpenAI",
         }
     }
 }
@@ -518,6 +518,7 @@ impl AssistantLlmProvider {
 pub struct AssistantLlmConfigView {
     pub provider: AssistantLlmProvider,
     pub model: String,
+    pub fallback_models: Vec<String>,
     pub base_url: String,
     pub configured: bool,
     pub api_key_preview: Option<String>,
@@ -529,6 +530,8 @@ pub struct AssistantLlmConfigView {
 pub struct SaveAssistantLlmConfigRequest {
     pub provider: AssistantLlmProvider,
     pub model: String,
+    #[serde(default)]
+    pub fallback_models: Option<Vec<String>>,
     pub base_url: String,
     pub api_key: Option<String>,
     #[serde(default)]

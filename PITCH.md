@@ -1,9 +1,13 @@
 # Guion de Pitch y Demo — belo Copilot (2 minutos)
 
+- **Demo Web Full-Stack en vivo:** https://belo-copilot.vercel.app/
+- **Repositorio público:** https://github.com/simonbermudez480-prog/belo-copilot
+- **APK Android ARM64:** https://github.com/simonbermudez480-prog/belo-copilot/releases/tag/v0.16-hackathon-ready
+
 ## 1. Por qué belo Copilot NO es otro chatbot wrapper más
 | Diferencia real | Prototipo típico de hackathon | **belo Copilot** |
 |---|---|---|
-| **Plataforma** | Página web / script Python en localhost | **App nativa Android (APK ARM64 firmado de `17.94 MB`) + Desktop Tauri v2 + núcleo Rust** |
+| **Plataforma** | Página web / script Python en localhost | **Demo Web Full-Stack en vivo (`belo-copilot.vercel.app`) + App nativa Android (APK ARM64 firmado de `17.94 MB`) + Desktop Tauri v2/Rust** |
 | **Motor de seguridad** | Prompt diciendo *"no pases de 150 dólares"* | **11 reglas determinísticas en `rust_decimal` + `RuleTurnGuard` anti-inyección en el mismo turno** (imposible de persuadir con jailbreak) |
 | **Conexión con Belo** | Mock JSON inventado | **OAuth 2.1 DCR+PKCE real (`b2b.belo.app/mcp`) + tasas reales con `$0` (`api.belo.app/public/price`) + estado real aislado** |
 | **Arquitectura IA** | Una sola API key que cae si hay cuota 429 | **Cascada Gemini (`thinkingBudget: 0`, voz `2.53 s`) → failover automático OpenRouter (`HTTP 502` probado en vivo) → Rust offline** |

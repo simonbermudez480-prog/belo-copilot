@@ -3,10 +3,11 @@
 > **Fecha límite de entrega:** hoy domingo 29 antes de las **12:00 m**. Ya tienes los links públicos en vivo abajo.
 
 ## Links oficiales listos para pegar en el formulario del Hackathon
-- **Demo desplegado en vivo:** `https://simonbermudez480-prog.github.io/belo-copilot/`
-- **Repositorio abierto (GitHub público):** `https://github.com/simonbermudez480-prog/belo-copilot`
-- **APK Android ARM64 nativo (`17.94 MB`):** `https://github.com/simonbermudez480-prog/belo-copilot/releases/tag/v0.16-hackathon-ready`
-- **Lo único que falta hacer manualmente:** grabar tu **Video Pitch (máximo 3 minutos)** usando estos links/app y enviar el formulario antes de las 12:00 m.
+- **Demo desplegado en vivo (Full-Stack Vercel — IA, voz, reglas y cotizaciones reales):** https://belo-copilot.vercel.app/
+- **Espejo web estático de respaldo (GitHub Pages):** https://simonbermudez480-prog.github.io/belo-copilot/
+- **Repositorio abierto (GitHub público):** https://github.com/simonbermudez480-prog/belo-copilot
+- **APK Android ARM64 nativo (`17.94 MB`):** https://github.com/simonbermudez480-prog/belo-copilot/releases/tag/v0.16-hackathon-ready
+- **Lo único que falta hacer manualmente:** grabar tu **Video Pitch (máximo 3 minutos)** usando la app en https://belo-copilot.vercel.app/ (o el APK Android) y enviar el formulario antes de las 12:00 m.
 
 ---
 

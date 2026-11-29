@@ -2,7 +2,8 @@
 
 **Banca agéntica simple para Latinoamérica — con reglas determinísticas en Rust, voz natural en español, control humano obligatorio y cero exposición técnica al usuario final.**
 
-- **Demo Web en vivo:** https://simonbermudez480-prog.github.io/belo-copilot/
+- **Demo Web Full-Stack en vivo (Vercel — IA, voz y tasas reales):** https://belo-copilot.vercel.app/
+- **Espejo web estático (GitHub Pages):** https://simonbermudez480-prog.github.io/belo-copilot/
 - **APK Android ARM64 firmado (`17.94 MB`):** https://github.com/simonbermudez480-prog/belo-copilot/releases/tag/v0.16-hackathon-ready
 - **Repositorio abierto:** https://github.com/simonbermudez480-prog/belo-copilot
 

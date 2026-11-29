@@ -15,7 +15,7 @@ import {
   VoiceCommandDock,
   type VoiceFeedbackState,
 } from "@/components/VoiceCommandDock";
-import { beloBridge, isTauriRuntime } from "@/lib/bridge";
+import { beloBridge } from "@/lib/bridge";
 import { dispatchRoutineNotification } from "@/lib/notifications";
 import type {
   AssistantHistoryMessage,
@@ -157,7 +157,7 @@ export function App() {
             .catch((err) => {
               setBannerError(err instanceof Error ? err.message : String(err));
             });
-        } else if (isTauriRuntime()) {
+        } else {
           void beloBridge
             .fetchBeloLiveRates()
             .then((withRates) =>

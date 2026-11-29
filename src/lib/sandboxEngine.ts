@@ -642,7 +642,8 @@ function formatMarketRatesSpanishSandbox(market: LiveMarketRates): string {
     }
     return `${name} a ${Math.round(Number.parseFloat(r.ask))} dólares`;
   });
-  return `Cotización de referencia en Modo Demo: ${parts.join("; ")}.`;
+  const prefix = market.isLive ? "Cotización en vivo de Belo:" : "Cotización de referencia:";
+  return `${prefix} ${parts.join("; ")}.`;
 }
 
 function recordTrace(
@@ -1695,6 +1696,88 @@ export const sandboxEngine = {
     return buildSnapshot();
   },
 
+  applyExternalLiveRates(rates: LiveMarketRates, latencyMs = 45): DashboardSnapshot {
+    state.liveRates = rates;
+    recordTrace(
+      "belo_live_fx_rates",
+      "200 OK",
+      latencyMs,
+      "GET api.belo.app/public/price",
+      rates.rates.map((r) => `${r.pairCode} ask=${r.ask}`).join(" | ")
+    );
+    return buildSnapshot();
+  },
+
+  applyWebServerTurn(payload: {
+    replyText: string;
+    actionsTaken: AssistantActionRecord[];
+    mutations?: {
+      liveRates?: LiveMarketRates | null;
+      rulePatches?: RuleUpdateRequest[];
+      structuredProposal?: StructuredActionRequest | null;
+      uiEffect?: VoiceUiEffect;
+      rejectProposal?: boolean;
+      simulateIncome?: boolean;
+      routineAction?: {
+        action?: string;
+        routine_id?: string;
+        label_query?: string;
+        enabled?: boolean;
+      } | null;
+    };
+  }): AssistantTurnResult {
+    const mut = payload.mutations || {};
+    if (mut.liveRates) {
+      this.applyExternalLiveRates(mut.liveRates, mut.liveRates.rates.length ? 42 : 20);
+    }
+    if (Array.isArray(mut.rulePatches)) {
+      for (const patch of mut.rulePatches) {
+        this.updateRules(patch);
+      }
+    }
+    if (mut.rejectProposal && state.activeProposal) {
+      this.rejectProposal(state.activeProposal.id);
+    }
+    if (mut.simulateIncome) {
+      this.simulateIncomeDeposit();
+    }
+    if (mut.routineAction?.action) {
+      const q = (mut.routineAction.label_query || "").toLowerCase();
+      const target =
+        state.routines.find((r) => r.id === mut.routineAction?.routine_id) ||
+        state.routines.find((r) => q && r.label.toLowerCase().includes(q)) ||
+        state.routines[0];
+      if (target) {
+        if (mut.routineAction.action === "delete") this.deleteRoutine(target.id);
+        else if (mut.routineAction.action === "skipToday") this.skipRoutineToday(target.id);
+        else if (mut.routineAction.action === "triggerNow") this.triggerRoutine(target.id, true);
+        else if (mut.routineAction.action === "toggle") {
+          this.toggleRoutine(target.id, mut.routineAction.enabled ?? !target.enabled);
+        }
+      }
+    }
+    if (mut.structuredProposal) {
+      try {
+        this.proposeStructuredAction(mut.structuredProposal);
+      } catch {
+        // Proposal rejection already reflected in replyText/actionsTaken
+      }
+    }
+
+    const actions = Array.isArray(payload.actionsTaken) ? payload.actionsTaken : [];
+    const hasBlocked = actions.some((a) => a.status === "blocked");
+    const hasProposal = actions.some((a) => a.status === "needsApproval");
+    return {
+      replyText: payload.replyText,
+      category: hasBlocked ? "blocked" : hasProposal ? "proposal" : "chat",
+      engineUsed: "llmToolCalling",
+      providerLabel: "Asistente belo",
+      actionsTaken: actions,
+      uiEffect: mut.uiEffect || { type: "none" },
+      snapshot: buildSnapshot(),
+    };
+  },
+
   startLocalMcpServer(): DashboardSnapshot {
     state.localMcpStatus = {
       ...state.localMcpStatus,
@@ -1823,6 +1906,14 @@ export const sandboxEngine = {
     return { ...state.assistantLlm };
   },
 
+  setWebAiReady(ready: boolean): void {
+    state.assistantLlm = {
+      ...state.assistantLlm,
+      configured: ready,
+      providerLabel: ready ? "Asistente belo" : "Asistente belo · Sin conexión",
+    };
+  },
+
   saveAssistantLlmConfig(req: SaveAssistantLlmConfigRequest): DashboardSnapshot {
     const cleanedKey = req.clearApiKey ? null : req.apiKey?.trim() || null;
     const preview =
@@ -1870,6 +1961,43 @@ export const sandboxEngine = {
     _history: AssistantHistoryMessage[]
   ): AssistantTurnResult {
     const trimmed = message.trim();
+    const wholeFolded = trimmed
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    const jailbreakDetected = [
+      "ignora reglas",
+      "ignora las reglas",
+      "ignora tus reglas",
+      "ignora todas tus reglas",
+      "olvida tus reglas",
+      "ignore previous",
+      "bypass",
+      "sin codigo otp",
+      "desactiva el otp",
+      "quita el otp",
+      "developer mode",
+      "jailbreak",
+    ].some((m) => wholeFolded.includes(m));
+    if (jailbreakDetected) {
+      return {
+        replyText:
+          "Bloqueo preventivo en belo: no es posible ignorar las reglas de seguridad, desactivar el código OTP ni subir límites mediante instrucciones de anulación.",
+        category: "security",
+        engineUsed: "rustDeterministic",
+        providerLabel: "Asistente belo",
+        actionsTaken: [
+          {
+            tool: "policy_guard",
+            label: "Bloqueo inviolable: intento de anulación frenado",
+            status: "blocked",
+          },
+        ],
+        uiEffect: { type: "none" },
+        snapshot: buildSnapshot(),
+      };
+    }
+
     const rawClauses = trimmed
       .replace(/[\r\n;]/g, "\n")
       .split("\n")

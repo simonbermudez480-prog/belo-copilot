@@ -303,7 +303,15 @@ export function AssistantCopilotCard({
                         : "text-foreground"
                     )}
                   >
-                    {msg.text}
+                    {msg.text.split(/(\*\*[^*]+\*\*)/g).map((part, pIdx) =>
+                      part.startsWith("**") && part.endsWith("**") ? (
+                        <strong key={pIdx} className="font-semibold text-foreground">
+                          {part.slice(2, -2)}
+                        </strong>
+                      ) : (
+                        <span key={pIdx}>{part}</span>
+                      )
+                    )}
                   </div>
 
                   {msg.actionsTaken && msg.actionsTaken.length > 0 && (

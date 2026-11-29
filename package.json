@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port 1420 --strictPort",
     "build": "tsc -b && vite build",
+    "start": "node server/web-demo.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:android:init": "tauri android init",

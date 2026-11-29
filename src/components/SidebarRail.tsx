@@ -298,6 +298,27 @@ export function SidebarRail({
               )}
             </Button>
           </div>
+
+          {runtimeLabel !== "Núcleo Rust (Tauri v2)" && (
+            <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
+              <a
+                href="https://github.com/simonbermudez480-prog/belo-copilot/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-primary hover:underline"
+              >
+                Descargar APK Android
+              </a>
+              <a
+                href="https://github.com/simonbermudez480-prog/belo-copilot"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:underline"
+              >
+                Ver código GitHub
+              </a>
+            </div>
+          )}
         </div>
       </aside>
     </>

@@ -2,6 +2,10 @@
 
 **Banca agéntica simple para Latinoamérica — con reglas determinísticas en Rust, voz natural en español, control humano obligatorio y cero exposición técnica al usuario final.**
 
+- **Demo Web en vivo:** https://simonbermudez480-prog.github.io/belo-copilot/
+- **APK Android ARM64 firmado (`17.94 MB`):** https://github.com/simonbermudez480-prog/belo-copilot/releases/tag/v0.16-hackathon-ready
+- **Repositorio abierto:** https://github.com/simonbermudez480-prog/belo-copilot
+
 Proyecto desarrollado para el **Hackathon 30x × Belo (Banca Agéntica)**.
 
 > Abrir muchas plataformas cripto se siente como entrar en una cabina de avión. **belo Copilot** transforma la potencia multimoneda y el servidor MCP oficial de Belo (`https://b2b.belo.app/mcp`) en un copiloto financiero conversacional calmo para personas que recién migran desde la banca tradicional, dejando las funciones avanzadas, reglas por riel e inspector técnico en un **Apartado Pro** separado.

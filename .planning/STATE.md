@@ -13,7 +13,10 @@
 | Playwright + Edge (`v10-*`, Light/Dark + Mobile `360x780`) | Pasó (`exit 0`) | `Console errors: []`, `Page errors: []`, `overflow=False`; presets OpenRouter verificados en Modo Claro/Oscuro e inspeccionados con `read_file` |
 | APK Android ARM64 (`releases/belo-copilot-arm64.apk`) | Pasó (`exit 0`) | `18,807,066 bytes` (`17.94 MB`), `SHA256: 807F00AB9C908B1C98EF225C7812D80464B7AB0C30371512442C373657380186`, `zipalign -c -p 4` (`exit 0`), `apksigner verify --verbose` (`Verifies`, v2/v3, 1 firmante), `aapt2` (`app.belo.copilot.hackathon`, `targetSdkVersion:'36'`, `arm64-v8a`), `libbelo_copilot_lib.so` (`17,113,848 bytes`) con `SOL_API_KEY`, `GEMINI_API_KEY` y `OPENROUTER_API_KEY` inyectadas en memoria (`0` fugas reales en `git grep`) |
 
-## 2. Entregables Clave
+## 2. Entregables Clave y Despliegue Público
+- **Demo Web en vivo (GitHub Pages, `HTTP 200`, `0` errores):** `https://simonbermudez480-prog.github.io/belo-copilot/` (verificado con Playwright en `screenshots/v12-github-pages-live.png`, tasas en vivo directas `api.belo.app/public/price`).
+- **Repositorio abierto (GitHub público):** `https://github.com/simonbermudez480-prog/belo-copilot` (rama `main`, tag `v0.16-hackathon-ready`).
+- **GitHub Release APK Android ARM64 (`17.94 MB`):** `https://github.com/simonbermudez480-prog/belo-copilot/releases/tag/v0.16-hackathon-ready`
+- **Servidor Web Demo completo (Node + Gemini/OpenRouter + BuildSol):** [`server/web-demo.mjs`](file:///c:/Users/simon/OneDrive/Documents/Hackathon%2030X/server/web-demo.mjs) (verificado local en `v11-webdemo-light.png` / `dark.png`; Render devolvió `free tier usage quota has been exhausted`).
 - Reporte de Fase 16 (Auditoría, Evals y Brechas Hackathon): [AUDIT-AND-EVALS.md](file:///c:/Users/simon/OneDrive/Documents/Hackathon%2030X/.planning/phases/16-openrouter-evals-security/AUDIT-AND-EVALS.md)
-- Documentación de proyecto y pitch (pendientes de sincronizar cifras de Fase 16): [README.md](file:///c:/Users/simon/OneDrive/Documents/Hackathon%2030X/README.md), [PITCH.md](file:///c:/Users/simon/OneDrive/Documents/Hackathon%2030X/PITCH.md), [MOBILE.md](file:///c:/Users/simon/OneDrive/Documents/Hackathon%2030X/MOBILE.md)
-- Artefacto Android ARM64 actualizado: `releases/belo-copilot-arm64.apk` (`17.94 MB` / `18,807,066 bytes`, respaldo previo en `releases/belo-copilot-arm64.phase15-backup.apk`).
+- Documentación de proyecto y entrega: [README.md](file:///c:/Users/simon/OneDrive/Documents/Hackathon%2030X/README.md), [PITCH.md](file:///c:/Users/simon/OneDrive/Documents/Hackathon%2030X/PITCH.md), [ENTREGA-MANANA.md](file:///c:/Users/simon/OneDrive/Documents/Hackathon%2030X/ENTREGA-MANANA.md), [MOBILE.md](file:///c:/Users/simon/OneDrive/Documents/Hackathon%2030X/MOBILE.md)

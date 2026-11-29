@@ -1,6 +1,12 @@
-# Guía Exprés para Presentar Mañana — belo Copilot
+# Guía Exprés de Entrega y Pitch — belo Copilot
 
-> Todo ya quedó compilado, auditado y verificado. Cuando te despiertes solo sigue estos pasos en orden.
+> **Fecha límite de entrega:** hoy domingo 29 antes de las **12:00 m**. Ya tienes los links públicos en vivo abajo.
+
+## Links oficiales listos para pegar en el formulario del Hackathon
+- **Demo desplegado en vivo:** `https://simonbermudez480-prog.github.io/belo-copilot/`
+- **Repositorio abierto (GitHub público):** `https://github.com/simonbermudez480-prog/belo-copilot`
+- **APK Android ARM64 nativo (`17.94 MB`):** `https://github.com/simonbermudez480-prog/belo-copilot/releases/tag/v0.16-hackathon-ready`
+- **Lo único que falta hacer manualmente:** grabar tu **Video Pitch (máximo 3 minutos)** usando estos links/app y enviar el formulario antes de las 12:00 m.
 
 ---
 

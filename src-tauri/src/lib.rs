@@ -1,4 +1,5 @@
 mod agent;
+mod assistant;
 mod belo_mcp;
 mod domain;
 mod mcp_server;
@@ -6,24 +7,25 @@ mod policy;
 mod voice;
 
 use crate::agent::{build_plain_spanish_explanation, parse_spanish_intent};
+use crate::assistant::{run_assistant_turn, AssistantLlmRuntime};
 use crate::belo_mcp::{
     clear_persisted_session, format_market_rates_spanish, load_persisted_session,
     parse_oauth_callback_url, save_persisted_session, validate_belo_url, BeloMcpLiveClient,
     BeloSimulatedStore, LiveAccountSyncOutput, BELO_REDIRECT_URI,
 };
 use crate::domain::{
-    ActionIntent, ActionProposal, ConnectionMode, CreateRoutineRequest, Currency,
-    DashboardSnapshot, LiveMarketRates, LocalMcpCredentials, LocalMcpScope, McpTraceEntry,
+    ActionIntent, ActionProposal, AssistantHistoryMessage, AssistantLlmConfigView,
+    AssistantTurnResult, ConnectionMode, CreateRoutineRequest, Currency, DashboardSnapshot,
+    LiveMarketRates, LocalMcpCredentials, LocalMcpScope, LocalMcpStatus, McpTraceEntry,
     OAuthStatus, OperationKind, PaymentRail, PiggyBank, PolicyVerdict, ProposalStatus,
-    RoutineFrequency, RoutineTriggerResult, RuleSet, RuleUpdateRequest, ScheduledRoutine,
-    StructuredActionRequest,
+    RoutineFrequency, RoutineTriggerResult, RuleSet, RuleUpdateRequest,
+    SaveAssistantLlmConfigRequest, ScheduledRoutine, StructuredActionRequest, VoiceUiEffect,
 };
 use crate::mcp_server::{bind_local_mcp_listener, serve_local_mcp_loop, LocalMcpRuntime};
 use crate::policy::evaluate_policy;
 use crate::voice::{
     parse_routine_schedule_from_spanish, route_voice_command, QueryTopic, SolVoiceClient,
     VoiceExecutionResult, VoiceRoute, VoiceSpeechResult, VoiceStatus, VoiceTranscriptionResult,
-    VoiceUiEffect,
 };
 use chrono::Utc;
 use rust_decimal::Decimal;
@@ -47,6 +49,7 @@ pub struct AppState {
     pub local_mcp: LocalMcpRuntime,
     pub live_rates: Option<LiveMarketRates>,
     pub sol_voice: SolVoiceClient,
+    pub assistant_llm: AssistantLlmRuntime,
     pub active_proposal: Option<ActionProposal>,
     pub routines: Vec<ScheduledRoutine>,
     pub oauth_listener: Option<tauri::async_runtime::JoinHandle<()>>,
@@ -102,6 +105,7 @@ impl Default for AppState {
             local_mcp: LocalMcpRuntime::default(),
             live_rates: None,
             sol_voice: SolVoiceClient::from_env(),
+            assistant_llm: AssistantLlmRuntime::default(),
             active_proposal: None,
             routines,
             oauth_listener: None,
@@ -118,6 +122,7 @@ impl AppState {
             ..Self::default()
         };
         if let Some(dir) = app.storage_dir.as_deref() {
+            app.assistant_llm = AssistantLlmRuntime::from_storage(Some(dir));
             if let Some(persisted) = load_persisted_session(dir) {
                 app.live_mcp.restore_session(&persisted);
                 if app.live_mcp.is_connected() {
@@ -194,6 +199,7 @@ impl AppState {
             oauth_status: self.live_mcp.status(),
             live_rates: self.live_rates.clone(),
             local_mcp_status: self.local_mcp.status(),
+            assistant_llm: self.assistant_llm.view(),
         }
     }
 
@@ -1760,10 +1766,7 @@ async fn finalize_pending_belo_oauth(state: State<'_, SharedAppState>) -> Result
     }
 }
 
-#[tauri::command]
-async fn sync_belo_mcp_account(
-    state: State<'_, SharedAppState>,
-) -> Result<DashboardSnapshot, String> {
+pub(crate) async fn sync_belo_mcp_off_lock(state: &SharedAppState) -> Result<String, String> {
     let mut client = {
         let guard = state.lock().await;
         if !guard.live_mcp.is_connected() {
@@ -1776,20 +1779,20 @@ async fn sync_belo_mcp_account(
     let sync_res = client.sync_account_snapshot().await;
     match sync_res {
         Ok(out) => {
-            {
+            let total = {
                 let mut guard = state.lock().await;
                 guard.live_mcp = client;
                 guard.apply_live_sync(out);
                 guard.persist_mcp_session();
-            }
+                guard.active_store().total_usd_display()
+            };
             if let Ok((rates, trace)) =
                 BeloMcpLiveClient::fetch_live_market_rates(&http_for_rates).await
             {
                 let mut guard = state.lock().await;
                 guard.apply_live_rates(rates, trace);
             }
-            let guard = state.lock().await;
-            Ok(guard.snapshot())
+            Ok(total)
         }
         Err(err) => {
             let mut guard = state.lock().await;
@@ -1808,10 +1811,7 @@ async fn sync_belo_mcp_account(
     }
 }
 
-#[tauri::command]
-async fn fetch_belo_live_rates(
-    state: State<'_, SharedAppState>,
-) -> Result<DashboardSnapshot, String> {
+pub(crate) async fn fetch_rates_off_lock(state: &SharedAppState) -> Result<(), String> {
     let http = {
         let guard = state.lock().await;
         guard.live_mcp.http_client()
@@ -1823,7 +1823,7 @@ async fn fetch_belo_live_rates(
     match res {
         Ok((rates, trace)) => {
             guard.apply_live_rates(rates, trace);
-            Ok(guard.snapshot())
+            Ok(())
         }
         Err(err) => {
             guard.active_store_mut().record_trace(
@@ -1839,19 +1839,18 @@ async fn fetch_belo_live_rates(
     }
 }
 
-#[tauri::command]
-async fn start_local_mcp_server(
-    state: State<'_, SharedAppState>,
-) -> Result<DashboardSnapshot, String> {
+pub(crate) async fn ensure_local_mcp_started(
+    state: &SharedAppState,
+) -> Result<LocalMcpStatus, String> {
     {
         let guard = state.lock().await;
         if guard.local_mcp.running && guard.local_mcp_handle.is_some() {
-            return Ok(guard.snapshot());
+            return Ok(guard.local_mcp.status());
         }
     }
 
     let (listener, port) = bind_local_mcp_listener().await?;
-    let shared_clone = state.inner().clone();
+    let shared_clone = state.clone();
     let handle = tauri::async_runtime::spawn(serve_local_mcp_loop(listener, shared_clone));
 
     let mut guard = state.lock().await;
@@ -1874,14 +1873,10 @@ async fn start_local_mcp_server(
         format!("bind=127.0.0.1:{}", port),
         "14 herramientas, 4 recursos y 2 prompts activos".to_string(),
     );
-    Ok(guard.snapshot())
+    Ok(guard.local_mcp.status())
 }
 
-#[tauri::command]
-async fn stop_local_mcp_server(
-    state: State<'_, SharedAppState>,
-) -> Result<DashboardSnapshot, String> {
-    let mut guard = state.lock().await;
+pub(crate) fn stop_local_mcp_runtime(guard: &mut AppState) -> LocalMcpStatus {
     if let Some(handle) = guard.local_mcp_handle.take() {
         handle.abort();
     }
@@ -1898,6 +1893,42 @@ async fn stop_local_mcp_server(
         "loopback_close".to_string(),
         "Servidor detenido manualmente".to_string(),
     );
+    guard.local_mcp.status()
+}
+
+#[tauri::command]
+async fn sync_belo_mcp_account(
+    state: State<'_, SharedAppState>,
+) -> Result<DashboardSnapshot, String> {
+    sync_belo_mcp_off_lock(state.inner()).await?;
+    let guard = state.lock().await;
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+async fn fetch_belo_live_rates(
+    state: State<'_, SharedAppState>,
+) -> Result<DashboardSnapshot, String> {
+    fetch_rates_off_lock(state.inner()).await?;
+    let guard = state.lock().await;
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+async fn start_local_mcp_server(
+    state: State<'_, SharedAppState>,
+) -> Result<DashboardSnapshot, String> {
+    ensure_local_mcp_started(state.inner()).await?;
+    let guard = state.lock().await;
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+async fn stop_local_mcp_server(
+    state: State<'_, SharedAppState>,
+) -> Result<DashboardSnapshot, String> {
+    let mut guard = state.lock().await;
+    stop_local_mcp_runtime(&mut guard);
     Ok(guard.snapshot())
 }
 
@@ -2111,25 +2142,61 @@ async fn execute_voice_command(
     transcript: String,
     state: State<'_, SharedAppState>,
 ) -> Result<VoiceExecutionResult, String> {
-    if route_voice_command(&transcript) == VoiceRoute::Query(QueryTopic::MarketRates) {
-        let should_fetch_http = {
-            let guard = state.lock().await;
-            let stale = guard
-                .live_rates
-                .as_ref()
-                .map(|r| (Utc::now() - r.fetched_at).num_seconds() >= 45)
-                .unwrap_or(true);
-            stale.then(|| guard.live_mcp.http_client())
-        };
-        if let Some(http) = should_fetch_http {
-            if let Ok((rates, trace)) = BeloMcpLiveClient::fetch_live_market_rates(&http).await {
-                let mut guard = state.lock().await;
-                guard.apply_live_rates(rates, trace);
-            }
-        }
+    let trimmed = transcript.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("No se recibió texto para ejecutar el comando de voz.".to_string());
     }
+    if trimmed.chars().count() > 500 {
+        return Err("El comando de voz supera el máximo de 500 caracteres.".to_string());
+    }
+    let turn = run_assistant_turn(state.inner(), &trimmed, Vec::new()).await?;
+    Ok(VoiceExecutionResult {
+        transcript: trimmed,
+        category: turn.category,
+        reply_text: turn.reply_text,
+        ui_effect: turn.ui_effect,
+        snapshot: turn.snapshot,
+    })
+}
+
+#[tauri::command]
+async fn assistant_chat(
+    message: String,
+    history: Vec<AssistantHistoryMessage>,
+    state: State<'_, SharedAppState>,
+) -> Result<AssistantTurnResult, String> {
+    run_assistant_turn(state.inner(), &message, history).await
+}
+
+#[tauri::command]
+async fn get_assistant_llm_config(
+    state: State<'_, SharedAppState>,
+) -> Result<AssistantLlmConfigView, String> {
+    let guard = state.lock().await;
+    Ok(guard.assistant_llm.view())
+}
+
+#[tauri::command]
+async fn save_assistant_llm_config(
+    req: SaveAssistantLlmConfigRequest,
+    state: State<'_, SharedAppState>,
+) -> Result<DashboardSnapshot, String> {
     let mut guard = state.lock().await;
-    guard.execute_voice_text(&transcript)
+    let dir = guard.storage_dir.clone();
+    guard
+        .assistant_llm
+        .update_and_persist(req, dir.as_deref())?;
+    let mode = guard.mode;
+    let label = guard.assistant_llm.view().provider_label;
+    guard.active_store_mut().record_trace(
+        "assistant_llm_config",
+        mode,
+        "SAVED",
+        2,
+        "llm_provider_updated".to_string(),
+        label,
+    );
+    Ok(guard.snapshot())
 }
 
 #[tauri::command]
@@ -2211,6 +2278,9 @@ pub fn run() {
             transcribe_voice,
             execute_voice_command,
             synthesize_voice_reply,
+            assistant_chat,
+            get_assistant_llm_config,
+            save_assistant_llm_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running belo Copilot");

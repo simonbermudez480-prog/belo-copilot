@@ -110,6 +110,23 @@ impl PaymentRail {
                 | PaymentRail::Crypto
         )
     }
+
+    pub fn from_str_loose(raw: &str) -> Option<Self> {
+        let norm = raw.trim().to_lowercase();
+        match norm.as_str() {
+            "internalswap" | "internal_swap" | "swap" | "cambio" | "cambios" => {
+                Some(PaymentRail::InternalSwap)
+            }
+            "piggybank" | "piggy_bank" | "piggy" | "alcancia" | "alcancía" => {
+                Some(PaymentRail::PiggyBank)
+            }
+            "belotag" | "@belotag" | "tag" => Some(PaymentRail::Belotag),
+            "cvualias" | "cvu_alias" | "cvu" | "cbu" | "alias" => Some(PaymentRail::CvuAlias),
+            "pix" | "brasil" => Some(PaymentRail::Pix),
+            "crypto" | "cripto" | "onchain" | "on-chain" => Some(PaymentRail::Crypto),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -478,6 +495,112 @@ pub struct LocalMcpCredentials {
     pub curl_example: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AssistantLlmProvider {
+    RustOnly,
+    Gemini,
+    OpenAiCompatible,
+}
+
+impl AssistantLlmProvider {
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            AssistantLlmProvider::RustOnly => "Motor Rust (11 reglas)",
+            AssistantLlmProvider::Gemini => "Gemini + Motor Rust",
+            AssistantLlmProvider::OpenAiCompatible => "OpenAI / Compatible + Motor Rust",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantLlmConfigView {
+    pub provider: AssistantLlmProvider,
+    pub model: String,
+    pub base_url: String,
+    pub configured: bool,
+    pub api_key_preview: Option<String>,
+    pub provider_label: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveAssistantLlmConfigRequest {
+    pub provider: AssistantLlmProvider,
+    pub model: String,
+    pub base_url: String,
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub clear_api_key: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantHistoryMessage {
+    pub role: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantActionRecord {
+    pub tool: String,
+    pub label: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum VoiceUiEffect {
+    None,
+    SetViewMode { mode: String },
+    SetTheme { dark: bool },
+    ToggleTheme,
+    OpenConnectDialog,
+    OpenApprovalDialog,
+    OpenRoutineDialog,
+    OpenMoveMoneyDialog { tab: String },
+    CloseDialogs,
+    HighlightProposal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantTurnResult {
+    pub reply_text: String,
+    pub category: String,
+    pub engine_used: String,
+    pub provider_label: String,
+    pub actions_taken: Vec<AssistantActionRecord>,
+    pub ui_effect: VoiceUiEffect,
+    pub snapshot: DashboardSnapshot,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineForecastItem {
+    pub routine_id: String,
+    pub label: String,
+    pub frequency: RoutineFrequency,
+    pub scheduled_runs: u32,
+    pub per_run_amount: String,
+    pub source_currency: Currency,
+    pub projected_usd: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutinesForecastSummary {
+    pub horizon_days: u32,
+    pub available_liquid_usd: String,
+    pub total_projected_usd: String,
+    pub covered: bool,
+    pub shortfall_usd: String,
+    pub daily_limit_usd: String,
+    pub routines: Vec<RoutineForecastItem>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardSnapshot {
@@ -494,4 +617,5 @@ pub struct DashboardSnapshot {
     pub oauth_status: OAuthStatus,
     pub live_rates: Option<LiveMarketRates>,
     pub local_mcp_status: LocalMcpStatus,
+    pub assistant_llm: AssistantLlmConfigView,
 }

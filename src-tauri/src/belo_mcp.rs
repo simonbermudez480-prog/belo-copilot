@@ -754,15 +754,19 @@ impl std::fmt::Debug for PersistedMcpSession {
     }
 }
 
-pub fn save_persisted_session(dir: &Path, session: &PersistedMcpSession) -> Result<(), String> {
+pub(crate) fn write_private_json_file<T: Serialize>(
+    dir: &Path,
+    filename: &str,
+    value: &T,
+) -> Result<(), String> {
     std::fs::create_dir_all(dir)
-        .map_err(|e| format!("No se pudo preparar directorio de sesión: {}", e))?;
-    let payload = serde_json::to_string_pretty(session)
-        .map_err(|e| format!("Error serializando sesión Belo MCP: {}", e))?;
-    let tmp_path = dir.join(format!("{}.tmp", SESSION_FILENAME));
-    let final_path = dir.join(SESSION_FILENAME);
+        .map_err(|e| format!("No se pudo preparar directorio privado: {}", e))?;
+    let payload = serde_json::to_string_pretty(value)
+        .map_err(|e| format!("Error serializando configuración privada: {}", e))?;
+    let tmp_path = dir.join(format!("{}.tmp", filename));
+    let final_path = dir.join(filename);
     std::fs::write(&tmp_path, payload.as_bytes())
-        .map_err(|e| format!("Error guardando sesión Belo MCP: {}", e))?;
+        .map_err(|e| format!("Error guardando archivo privado: {}", e))?;
 
     #[cfg(unix)]
     {
@@ -771,18 +775,32 @@ pub fn save_persisted_session(dir: &Path, session: &PersistedMcpSession) -> Resu
     }
 
     std::fs::rename(&tmp_path, &final_path)
-        .map_err(|e| format!("Error finalizando guardado de sesión Belo MCP: {}", e))?;
+        .map_err(|e| format!("Error finalizando guardado privado: {}", e))?;
     Ok(())
 }
 
+pub(crate) fn read_private_json_file<T: serde::de::DeserializeOwned>(
+    dir: &Path,
+    filename: &str,
+) -> Option<T> {
+    let raw = std::fs::read_to_string(dir.join(filename)).ok()?;
+    serde_json::from_str::<T>(&raw).ok()
+}
+
+pub(crate) fn delete_private_file(dir: &Path, filename: &str) {
+    let _ = std::fs::remove_file(dir.join(filename));
+}
+
+pub fn save_persisted_session(dir: &Path, session: &PersistedMcpSession) -> Result<(), String> {
+    write_private_json_file(dir, SESSION_FILENAME, session)
+}
+
 pub fn load_persisted_session(dir: &Path) -> Option<PersistedMcpSession> {
-    let raw = std::fs::read_to_string(dir.join(SESSION_FILENAME)).ok()?;
-    serde_json::from_str::<PersistedMcpSession>(&raw).ok()
+    read_private_json_file(dir, SESSION_FILENAME)
 }
 
 pub fn clear_persisted_session(dir: &Path) {
-    let path = dir.join(SESSION_FILENAME);
-    let _ = std::fs::remove_file(path);
+    delete_private_file(dir, SESSION_FILENAME);
 }
 
 /// Real read-only synchronization payload returned from Belo MCP.

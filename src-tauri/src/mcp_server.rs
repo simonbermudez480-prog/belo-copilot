@@ -1,9 +1,9 @@
 use crate::agent::build_plain_spanish_explanation;
-use crate::belo_mcp::{build_pure_quote, compute_conversion, BeloMcpLiveClient};
+use crate::belo_mcp::{build_pure_quote, compute_conversion, BeloMcpLiveClient, BeloSimulatedStore};
 use crate::domain::{
     BeloQuote, CreateRoutineRequest, Currency, LiveMarketRates, LocalMcpCredentials, LocalMcpScope,
-    LocalMcpStatus, OperationKind, PolicyVerdict, ProposalStatus, RoutineFrequency,
-    StructuredActionRequest,
+    LocalMcpStatus, OperationKind, PolicyVerdict, ProposalStatus, RoutineForecastItem,
+    RoutineFrequency, RoutinesForecastSummary, RuleSet, ScheduledRoutine, StructuredActionRequest,
 };
 use crate::policy::evaluate_policy;
 use crate::{build_structured_intent, parse_validated_amount, SharedAppState};
@@ -666,7 +666,7 @@ fn tool_err(message: impl Into<String>) -> Value {
     })
 }
 
-fn parse_operation_kind(raw: &str) -> Result<OperationKind, String> {
+pub(crate) fn parse_operation_kind(raw: &str) -> Result<OperationKind, String> {
     match raw.trim() {
         "convertCurrency" | "convert_currency" => Ok(OperationKind::ConvertCurrency),
         "fundPiggyBank" | "fund_piggy_bank" => Ok(OperationKind::FundPiggyBank),
@@ -681,7 +681,7 @@ fn parse_operation_kind(raw: &str) -> Result<OperationKind, String> {
     }
 }
 
-fn parse_currency_arg(raw: &str) -> Result<Currency, String> {
+pub(crate) fn parse_currency_arg(raw: &str) -> Result<Currency, String> {
     Currency::from_str_loose(raw).ok_or_else(|| {
         format!(
             "Moneda '{}' no soportada. Usa ARS, USDC, USDT, BRL, BTC o ETH.",
@@ -690,7 +690,7 @@ fn parse_currency_arg(raw: &str) -> Result<Currency, String> {
     })
 }
 
-fn parse_routine_freq(raw: &str) -> Result<RoutineFrequency, String> {
+pub(crate) fn parse_routine_freq(raw: &str) -> Result<RoutineFrequency, String> {
     match raw.trim().to_lowercase().as_str() {
         "daily" | "diario" => Ok(RoutineFrequency::Daily),
         "weekdays" | "habiles" => Ok(RoutineFrequency::Weekdays),
@@ -702,7 +702,7 @@ fn parse_routine_freq(raw: &str) -> Result<RoutineFrequency, String> {
     }
 }
 
-fn json_amount_to_string(v: &Value) -> Result<String, String> {
+pub(crate) fn json_amount_to_string(v: &Value) -> Result<String, String> {
     match v {
         Value::String(s) => Ok(s.clone()),
         Value::Number(n) => Ok(n.to_string()),
@@ -710,7 +710,7 @@ fn json_amount_to_string(v: &Value) -> Result<String, String> {
     }
 }
 
-fn convert_with_live_or_ref(
+pub(crate) fn convert_with_live_or_ref(
     live_rates: Option<&LiveMarketRates>,
     src: Currency,
     dst: Currency,
@@ -810,6 +810,64 @@ fn count_routine_runs_in_window(freq: RoutineFrequency, days: u32) -> u32 {
             }
             count
         }
+    }
+}
+
+pub(crate) fn build_routines_forecast_summary(
+    store: &BeloSimulatedStore,
+    routines: &[ScheduledRoutine],
+    rules: &RuleSet,
+    days: u32,
+) -> RoutinesForecastSummary {
+    let clamped_days = days.clamp(1, 30);
+    let mut liquid = Decimal::ZERO;
+    for b in &store.balances {
+        liquid = liquid.checked_add(b.usd_equivalent).unwrap_or(liquid);
+    }
+    liquid = liquid.round_dp(2);
+
+    let mut proj_total = Decimal::ZERO;
+    let mut items = Vec::new();
+    for r in routines {
+        if !r.enabled {
+            continue;
+        }
+        let runs = count_routine_runs_in_window(r.frequency, clamped_days);
+        let per_run_usd = r.source_currency.to_usd(r.amount);
+        let subtotal_usd = per_run_usd
+            .checked_mul(Decimal::from(runs))
+            .unwrap_or(Decimal::MAX)
+            .round_dp(2);
+        proj_total = proj_total.checked_add(subtotal_usd).unwrap_or(proj_total);
+        items.push(RoutineForecastItem {
+            routine_id: r.id.clone(),
+            label: r.label.clone(),
+            frequency: r.frequency,
+            scheduled_runs: runs,
+            per_run_amount: r.amount.round_dp(2).to_string(),
+            source_currency: r.source_currency,
+            projected_usd: subtotal_usd.to_string(),
+        });
+    }
+    proj_total = proj_total.round_dp(2);
+    let covered = liquid >= proj_total;
+    let shortfall = if covered {
+        Decimal::ZERO
+    } else {
+        proj_total
+            .checked_sub(liquid)
+            .unwrap_or(Decimal::ZERO)
+            .round_dp(2)
+    };
+
+    RoutinesForecastSummary {
+        horizon_days: clamped_days,
+        available_liquid_usd: liquid.to_string(),
+        total_projected_usd: proj_total.to_string(),
+        covered,
+        shortfall_usd: shortfall.to_string(),
+        daily_limit_usd: rules.daily_limit_usd.round_dp(2).to_string(),
+        routines: items,
     }
 }
 
@@ -1145,69 +1203,25 @@ async fn execute_mcp_tool(state: &SharedAppState, name: &str, args: Value) -> Va
                 .map(|d| u32::try_from(d).unwrap_or(30).clamp(1, 30))
                 .unwrap_or(7);
             let mut guard = state.lock().await;
-            let (liquid_usd, items, total_projected_usd, daily_limit, mode) = {
-                let store = guard.active_store();
-                let mut liquid = Decimal::ZERO;
-                for b in &store.balances {
-                    liquid = liquid.checked_add(b.usd_equivalent).unwrap_or(liquid);
-                }
-                let mut proj_total = Decimal::ZERO;
-                let mut breakdown = Vec::new();
-                for r in &guard.routines {
-                    if !r.enabled {
-                        continue;
-                    }
-                    let runs = count_routine_runs_in_window(r.frequency, days);
-                    let per_run_usd = r.source_currency.to_usd(r.amount);
-                    let subtotal_usd = per_run_usd
-                        .checked_mul(Decimal::from(runs))
-                        .unwrap_or(Decimal::MAX)
-                        .round_dp(2);
-                    proj_total = proj_total.checked_add(subtotal_usd).unwrap_or(proj_total);
-                    breakdown.push(json!({
-                        "routineId": r.id,
-                        "label": r.label,
-                        "frequency": r.frequency,
-                        "scheduledRuns": runs,
-                        "perRunAmount": r.amount.round_dp(2).to_string(),
-                        "sourceCurrency": r.source_currency,
-                        "projectedUsd": subtotal_usd.to_string(),
-                    }));
-                }
-                (
-                    liquid.round_dp(2),
-                    breakdown,
-                    proj_total.round_dp(2),
-                    guard.rules.daily_limit_usd,
-                    guard.mode,
-                )
-            };
-            let covered = liquid_usd >= total_projected_usd;
-            let shortfall = if covered {
-                Decimal::ZERO
-            } else {
-                total_projected_usd
-                    .checked_sub(liquid_usd)
-                    .unwrap_or(Decimal::ZERO)
-                    .round_dp(2)
-            };
+            let summary = build_routines_forecast_summary(
+                guard.active_store(),
+                &guard.routines,
+                &guard.rules,
+                days,
+            );
+            let mode = guard.mode;
             guard.active_store_mut().record_trace(
                 "local_mcp:forecast_routines_cashflow",
                 mode,
                 "200 OK",
                 3,
-                format!("days={}", days),
-                format!("projected={} USD covered={}", total_projected_usd, covered),
+                format!("days={}", summary.horizon_days),
+                format!(
+                    "projected={} USD covered={}",
+                    summary.total_projected_usd, summary.covered
+                ),
             );
-            tool_ok(json!({
-                "horizonDays": days,
-                "availableLiquidUsd": liquid_usd.to_string(),
-                "totalProjectedUsd": total_projected_usd.to_string(),
-                "covered": covered,
-                "shortfallUsd": shortfall.to_string(),
-                "dailyLimitUsd": daily_limit.round_dp(2).to_string(),
-                "routines": items
-            }))
+            tool_ok(json!(summary))
         }
         "propose_money_movement" => {
             let scope_ok = {

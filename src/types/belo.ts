@@ -252,6 +252,49 @@ export interface LocalMcpCredentials {
   curlExample: string;
 }
 
+export type AssistantLlmProvider =
+  | "rustOnly"
+  | "gemini"
+  | "openAiCompatible";
+
+export interface AssistantLlmConfigView {
+  provider: AssistantLlmProvider;
+  model: string;
+  baseUrl: string;
+  configured: boolean;
+  apiKeyPreview?: string | null;
+  providerLabel: string;
+}
+
+export interface SaveAssistantLlmConfigRequest {
+  provider: AssistantLlmProvider;
+  model: string;
+  baseUrl: string;
+  apiKey?: string | null;
+  clearApiKey?: boolean;
+}
+
+export interface AssistantHistoryMessage {
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface AssistantActionRecord {
+  tool: string;
+  label: string;
+  status: "ok" | "blocked" | "needsApproval" | "info";
+}
+
+export interface AssistantTurnResult {
+  replyText: string;
+  category: string;
+  engineUsed: "llmToolCalling" | "rustDeterministic" | "rustFallback";
+  providerLabel: string;
+  actionsTaken: AssistantActionRecord[];
+  uiEffect: VoiceUiEffect;
+  snapshot: DashboardSnapshot;
+}
+
 export interface DashboardSnapshot {
   mode: ConnectionMode;
   totalUsdDisplay: string;
@@ -266,6 +309,7 @@ export interface DashboardSnapshot {
   oauthStatus: OAuthStatus;
   liveRates?: LiveMarketRates | null;
   localMcpStatus: LocalMcpStatus;
+  assistantLlm: AssistantLlmConfigView;
 }
 
 export interface VoiceStatus {
@@ -296,6 +340,8 @@ export type VoiceUiEffect =
   | { type: "toggleTheme" }
   | { type: "openConnectDialog" }
   | { type: "openApprovalDialog" }
+  | { type: "openRoutineDialog" }
+  | { type: "openMoveMoneyDialog"; tab: string }
   | { type: "closeDialogs" }
   | { type: "highlightProposal" };
 

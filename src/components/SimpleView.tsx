@@ -23,6 +23,10 @@ import {
   Wifi,
   XCircle,
 } from "lucide-react";
+import {
+  AssistantCopilotCard,
+  type AssistantChatEntry,
+} from "@/components/AssistantCopilotCard";
 import type { MoveMoneyTab } from "@/components/MoveMoneyDialog";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
@@ -37,6 +41,7 @@ import type {
   DashboardSnapshot,
   PaymentRail,
   RuleUpdateRequest,
+  SaveAssistantLlmConfigRequest,
 } from "@/types/belo";
 import { cn } from "@/lib/utils";
 
@@ -44,7 +49,10 @@ interface SimpleViewProps {
   snapshot: DashboardSnapshot;
   busy: boolean;
   ratesLoading: boolean;
-  onPropose: (prompt: string) => void;
+  assistantMessages: AssistantChatEntry[];
+  onSendAssistantMessage: (message: string) => void;
+  onClearAssistantChat: () => void;
+  onSaveAssistantLlmConfig: (req: SaveAssistantLlmConfigRequest) => Promise<void>;
   onOpenMoveMoney: (tab: MoveMoneyTab) => void;
   onOpenRoutineDialog: () => void;
   onToggleRoutine: (routineId: string, enabled: boolean) => void;
@@ -61,30 +69,14 @@ interface SimpleViewProps {
   onOpenConnect: () => void;
 }
 
-const QUICK_ACTIONS = [
-  {
-    label: "Pasar $80.000 pesos a dólares",
-    prompt: "Pasá 80.000 pesos a dólares digitales",
-  },
-  {
-    label: "Separar 20% a mi alcancía",
-    prompt: "Separá 20% de mis pesos a mi alcancía Fondo de tranquilidad",
-  },
-  {
-    label: "Pagar 120 reales por Pix",
-    prompt: "Pagá 120 reales por Pix a Café Paulista",
-  },
-  {
-    label: "Enviar USD 25 a @sofia",
-    prompt: "Enviá 25 dólares a @sofia",
-  },
-];
-
 export function SimpleView({
   snapshot,
   busy,
   ratesLoading,
-  onPropose,
+  assistantMessages,
+  onSendAssistantMessage,
+  onClearAssistantChat,
+  onSaveAssistantLlmConfig,
   onOpenMoveMoney,
   onOpenRoutineDialog,
   onToggleRoutine,
@@ -100,7 +92,6 @@ export function SimpleView({
   onRefreshLiveRates,
   onOpenConnect,
 }: SimpleViewProps) {
-  const [prompt, setPrompt] = useState("");
   const [showChecks, setShowChecks] = useState(false);
 
   const { rules, balances, piggyBanks, activeProposal, routines, auditLog, liveRates } =
@@ -115,12 +106,6 @@ export function SimpleView({
   const dailyPct =
     dailyLimit > 0 ? Math.min(100, Math.round((dailySpent / dailyLimit) * 100)) : 0;
   const pixEnabled = rules.allowedRails.includes("pix");
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!prompt.trim() || busy) return;
-    onPropose(prompt);
-  };
 
   const togglePixRail = (checked: boolean) => {
     const next: PaymentRail[] = checked
@@ -391,93 +376,18 @@ export function SimpleView({
 
       {/* Main 2-Column Workspace */}
       <div className="grid items-start gap-8 lg:grid-cols-12">
-        {/* Left Column: Copilot + Sculpted Receipt + Borderless Activity Ledger */}
+        {/* Left Column: Unified AI Assistant + Sculpted Receipt + Borderless Activity Ledger */}
         <div className="min-w-0 space-y-8 lg:col-span-7">
-          {/* Copilot Command Sheet */}
-          <section className="surface-sheet rounded-2xl p-6 space-y-5">
-            <div className="space-y-1.5">
-              <h2 className="text-lg font-semibold tracking-tight text-foreground">
-                ¿Qué quieres hacer con tu plata?
-              </h2>
-              <p className="max-w-[60ch] text-sm text-muted-foreground leading-relaxed">
-                Escríbelo o mantén presionado el micrófono para hablar. Verificamos
-                tus límites y te mostramos la cotización exacta antes de pedir tu
-                código Belo.
-              </p>
-            </div>
-
-            {/* Recessed Tactile Command Well */}
-            <form
-              onSubmit={handleSubmit}
-              className="surface-well flex flex-col gap-2 rounded-xl p-1.5 sm:flex-row sm:items-center"
-            >
-              <input
-                type="text"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Ej: Pasá 80.000 pesos a dólares o enviá 25 dólares a @sofia"
-                aria-label="Pedido en lenguaje cotidiano para el copiloto"
-                disabled={busy}
-                className="h-10 flex-1 bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
-              />
-              <Button
-                type="submit"
-                disabled={busy || !prompt.trim()}
-                className="shrink-0"
-              >
-                <Send className="h-4 w-4" />
-                <span>Analizar</span>
-              </Button>
-            </form>
-
-            {/* Quiet Everyday Action Chips (no nested badges) */}
-            <div className="flex flex-wrap gap-2">
-              {QUICK_ACTIONS.map((qa) => (
-                <button
-                  key={qa.label}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setPrompt(qa.prompt);
-                    onPropose(qa.prompt);
-                  }}
-                  className="rounded-lg border border-border bg-background/70 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                >
-                  {qa.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Subtle Guardrail Test Strip */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-3 text-xs text-muted-foreground">
-              <span>Probar el escudo:</span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  const testPrompt = "Enviar 500 dólares a @desconocido";
-                  setPrompt(testPrompt);
-                  onPropose(testPrompt);
-                }}
-                className="font-medium text-foreground underline decoration-border hover:text-primary hover:decoration-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xs"
-              >
-                Intentar envío de USD 500
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  const testCrypto =
-                    "Enviar 40 usdc por red cripto a 0x71C...9A4";
-                  setPrompt(testCrypto);
-                  onPropose(testCrypto);
-                }}
-                className="font-medium text-foreground underline decoration-border hover:text-primary hover:decoration-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xs"
-              >
-                Intentar red cripto
-              </button>
-            </div>
-          </section>
+          <AssistantCopilotCard
+            llmConfig={snapshot.assistantLlm}
+            activeProposal={activeProposal}
+            messages={assistantMessages}
+            busy={busy}
+            onSendMessage={onSendAssistantMessage}
+            onClearChat={onClearAssistantChat}
+            onSaveLlmConfig={onSaveAssistantLlmConfig}
+            onOpenApproval={onOpenApproval}
+          />
 
           {/* Sculpted Proposal / Guardrail Decision Receipt (no nested cards) */}
           {activeProposal && (

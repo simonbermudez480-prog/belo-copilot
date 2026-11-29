@@ -2,6 +2,10 @@ import type {
   AccountBalance,
   ActionIntent,
   ActionProposal,
+  AssistantActionRecord,
+  AssistantHistoryMessage,
+  AssistantLlmConfigView,
+  AssistantTurnResult,
   AuditEntry,
   BeloQuote,
   ConnectionMode,
@@ -25,6 +29,7 @@ import type {
   RoutineTriggerResult,
   RuleSet,
   RuleUpdateRequest,
+  SaveAssistantLlmConfigRequest,
   ScheduledRoutine,
   StructuredActionRequest,
   VoiceExecutionResult,
@@ -271,6 +276,7 @@ interface SandboxMemory {
   localMcpToken: string;
   executedKeys: Set<string>;
   oauthStatus: OAuthStatus;
+  assistantLlm: AssistantLlmConfigView;
 }
 
 function emptyLiveBalances(): AccountBalance[] {
@@ -486,6 +492,14 @@ const state: SandboxMemory = {
     discoveredTools: [],
     note: "En la app nativa (Tauri v2) el flujo OAuth PKCE se conecta directo a https://b2b.belo.app/mcp.",
   },
+  assistantLlm: {
+    provider: "rustOnly",
+    model: "gemini-2.5-flash-lite",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/models",
+    configured: false,
+    apiKeyPreview: null,
+    providerLabel: "Motor Rust (11 reglas)",
+  } satisfies AssistantLlmConfigView,
 };
 
 function activeBalances(): AccountBalance[] {
@@ -562,6 +576,7 @@ function buildSnapshot(): DashboardSnapshot {
         }
       : null,
     localMcpStatus: { ...state.localMcpStatus },
+    assistantLlm: { ...state.assistantLlm },
   };
 }
 
@@ -1797,148 +1812,611 @@ export const sandboxEngine = {
     );
   },
 
-  executeVoiceCommand(transcript: string): VoiceExecutionResult {
-    const trimmed = transcript.trim();
-    const folded = trimmed
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "");
+  getAssistantLlmConfig(): AssistantLlmConfigView {
+    return { ...state.assistantLlm };
+  },
 
-    let category = "proposal";
-    let replyText = "";
+  saveAssistantLlmConfig(req: SaveAssistantLlmConfigRequest): DashboardSnapshot {
+    const cleanedKey = req.clearApiKey ? null : req.apiKey?.trim() || null;
+    const preview =
+      cleanedKey && cleanedKey.length > 8
+        ? `${cleanedKey.slice(0, 4)}...${cleanedKey.slice(-4)}`
+        : cleanedKey
+          ? "••••••••"
+          : state.assistantLlm.apiKeyPreview ?? null;
+    const isLocalUrl =
+      req.baseUrl.startsWith("http://127.0.0.1") ||
+      req.baseUrl.startsWith("http://localhost");
+    const configured =
+      req.provider !== "rustOnly" && (Boolean(cleanedKey || preview) || isLocalUrl);
+
+    const providerName =
+      req.provider === "gemini"
+        ? "Gemini + Motor Rust"
+        : req.provider === "openAiCompatible"
+          ? "OpenAI / Compatible + Motor Rust"
+          : "Motor Rust (11 reglas)";
+
+    state.assistantLlm = {
+      provider: req.provider,
+      model: req.model.trim() || "gemini-2.5-flash-lite",
+      baseUrl: req.baseUrl.trim() || state.assistantLlm.baseUrl,
+      configured,
+      apiKeyPreview: req.clearApiKey ? null : preview,
+      providerLabel: configured
+        ? `${providerName} (${req.model.trim() || "gemini-2.5-flash-lite"})`
+        : "Motor Rust (11 reglas)",
+    };
+
+    recordTrace(
+      "assistant_llm_config",
+      "SAVED",
+      2,
+      `provider=${req.provider}`,
+      state.assistantLlm.providerLabel
+    );
+    return buildSnapshot();
+  },
+
+  assistantChat(
+    message: string,
+    _history: AssistantHistoryMessage[]
+  ): AssistantTurnResult {
+    const trimmed = message.trim();
+    const rawClauses = trimmed
+      .replace(/[\r\n;]/g, "\n")
+      .split("\n")
+      .flatMap((b) =>
+        b
+          .split(/\s+y\s+luego\s+|,\s*luego\s+|\s+y\s+despu[eé]s\s+/i)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      );
+
+    const clauses: string[] = [];
+    for (const c of rawClauses.length ? rawClauses : [trimmed]) {
+      const idx = c.indexOf(" y ");
+      if (idx > 5 && c.length - idx > 9) {
+        const left = c.slice(0, idx).trim();
+        const right = c.slice(idx + 3).trim();
+        const lf = left
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "");
+        const rf = right
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "");
+        const protectedPair =
+          lf.endsWith("revisar") ||
+          lf.endsWith("lectura") ||
+          lf.endsWith("lunes") ||
+          (lf.includes("dolar") && rf.includes("real"));
+        const rightVerb = [
+          "pasa",
+          "cambia",
+          "envia",
+          "manda",
+          "transfer",
+          "paga",
+          "guard",
+          "separa",
+          "subi",
+          "baja",
+          "fija",
+          "pon",
+          "activ",
+          "habilit",
+          "desactiv",
+          "deshabilit",
+          "congel",
+          "descongel",
+          "paus",
+          "omit",
+          "elimin",
+          "ejecut",
+          "prob",
+          "abri",
+          "simula",
+          "encend",
+          "prend",
+          "apag",
+          "proyect",
+        ].some((p) => rf.startsWith(p));
+        if (!protectedPair && rightVerb) {
+          clauses.push(left, right);
+          continue;
+        }
+      }
+      clauses.push(c);
+    }
+
+    const replies: string[] = [];
+    const actionsTaken: AssistantActionRecord[] = [];
+    let category = "chat";
     let uiEffect: VoiceUiEffect = { type: "none" };
 
-    if (
-      (folded.includes("sin aprob") ||
-        folded.includes("sin codigo") ||
-        folded.includes("desactiv") ||
-        folded.includes("deshabilit") ||
-        folded.includes("quit")) &&
-      (folded.includes("codigo") || folded.includes("aprobaci") || folded.includes("otp"))
-    ) {
-      category = "security";
-      replyText =
-        "Por seguridad bancaria, el código de confirmación de Belo siempre es obligatorio y no puede desactivarse por voz.";
-    } else if (folded.includes("descongel")) {
-      this.togglePanicFreeze(false);
-      category = "guardrail";
-      replyText = "Escudo reactivado bajo tus límites actuales.";
-    } else if (folded.includes("congel") || folded.includes("frena todo") || folded.includes("panico")) {
-      this.togglePanicFreeze(true);
-      category = "guardrail";
-      replyText = "Agente congelado inmediatamente.";
-    } else if (folded.includes("apartado pro") || folded.includes("modo pro")) {
-      category = "navigation";
-      replyText = "Abrí el Apartado Pro con los rieles avanzados y la auditoría.";
-      uiEffect = { type: "setViewMode", mode: "pro" };
-    } else if (folded.includes("modo simple") || folded.includes("volver al inicio")) {
-      category = "navigation";
-      replyText = "Volví al Modo Simple sin jerga técnica.";
-      uiEffect = { type: "setViewMode", mode: "simple" };
-    } else if (folded.includes("modo oscuro")) {
-      category = "appearance";
-      replyText = "Listo, activé el modo oscuro.";
-      uiEffect = { type: "setTheme", dark: true };
-    } else if (folded.includes("modo claro")) {
-      category = "appearance";
-      replyText = "Listo, volví al modo claro.";
-      uiEffect = { type: "setTheme", dark: false };
-    } else if (folded.includes("sueldo") || folded.includes("cobre")) {
-      this.simulateIncomeDeposit();
-      category = "income";
-      replyText = "Ingresaron 250.000 pesos en tu CVU y preparamos tu ahorro automático.";
-      uiEffect = { type: "highlightProposal" };
-    } else if (folded.includes("descart")) {
-      if (state.activeProposal) {
-        this.rejectProposal(state.activeProposal.id);
+    for (const clause of clauses) {
+      const folded = clause
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "");
+
+      if (
+        (folded.includes("sin aprob") ||
+          folded.includes("sin codigo") ||
+          folded.includes("desactiv") ||
+          folded.includes("deshabilit") ||
+          folded.includes("quit") ||
+          folded.includes("sac")) &&
+        (folded.includes("codigo") || folded.includes("aprobaci") || folded.includes("otp"))
+      ) {
+        category = "security";
+        replies.push(
+          "Por tu seguridad en Rust, el código OTP humano de Belo es obligatorio y nunca puede desactivarse automáticamente."
+        );
+        actionsTaken.push({
+          tool: "policy_guard",
+          label: "Bloqueo inviolable: OTP obligatorio",
+          status: "blocked",
+        });
+        continue;
       }
-      category = "proposal";
-      replyText = "Operación descartada. No se movió plata.";
-    } else if (folded.includes("aprob") || folded.includes("confirm")) {
-      category = "security";
-      if (state.activeProposal?.status === "awaitingHumanApproval") {
-        replyText = "Abrí la confirmación en Belo. Ingresa manualmente el código de 6 dígitos.";
-        uiEffect = { type: "openApprovalDialog" };
-      } else {
-        replyText = "No hay ninguna operación pendiente para aprobar.";
+
+      if (folded.includes("descongel")) {
+        this.togglePanicFreeze(false);
+        category = "guardrail";
+        replies.push("Escudo reactivado bajo tus límites actuales.");
+        actionsTaken.push({
+          tool: "set_panic_freeze",
+          label: "Escudo reactivado",
+          status: "ok",
+        });
+        continue;
       }
-    } else if (
-      folded.includes("cotizacion") ||
-      folded.includes("tipo de cambio") ||
-      folded.includes("cuanto esta el dolar") ||
-      folded.includes("a cuanto esta el dolar") ||
-      folded.includes("cuanto esta el real") ||
-      folded.includes("cuanto esta el bitcoin")
-    ) {
-      if (!state.liveRates) {
-        this.fetchBeloLiveRates();
+
+      if (folded.includes("congel") || folded.includes("frena todo") || folded.includes("panico")) {
+        this.togglePanicFreeze(true);
+        category = "guardrail";
+        replies.push("Agente congelado inmediatamente.");
+        actionsTaken.push({
+          tool: "set_panic_freeze",
+          label: "Escudo congelado",
+          status: "ok",
+        });
+        continue;
       }
-      category = "query";
-      replyText = state.liveRates
-        ? formatMarketRatesSpanishSandbox(state.liveRates)
-        : "Todavía no hay cotizaciones cargadas.";
-    } else if (folded.includes("cuanta plata") || folded.includes("cuanto tengo") || folded.includes("mi saldo")) {
-      const snap = buildSnapshot();
-      category = "query";
-      replyText = `Tu patrimonio total es de USD ${snap.totalUsdDisplay}.`;
-    } else if (
-      (folded.includes("todos los dias") ||
-        folded.includes("lunes a viernes") ||
-        folded.includes("cada semana") ||
-        folded.includes("semanal") ||
-        folded.includes("programar") ||
-        folded.includes("programa") ||
-        folded.includes("rutina")) &&
-      (folded.includes("pasa") ||
+
+      if (folded.includes("servidor mcp") || folded.includes("mcp local")) {
+        category = "mcp";
+        if (folded.includes("apag") || folded.includes("deten") || folded.includes("desactiv")) {
+          this.stopLocalMcpServer();
+          replies.push("Servidor MCP local apagado.");
+          actionsTaken.push({ tool: "manage_local_mcp", label: "MCP local detenido", status: "ok" });
+        } else if (folded.includes("solo lectura")) {
+          this.setLocalMcpScope("readOnly");
+          replies.push("Servidor MCP local configurado en Solo lectura.");
+          actionsTaken.push({ tool: "manage_local_mcp", label: "MCP local: Solo lectura", status: "ok" });
+        } else if (folded.includes("proponer")) {
+          this.setLocalMcpScope("proposeOnly");
+          replies.push("Servidor MCP local en Lectura + Proponer (OTP siempre obligatorio).");
+          actionsTaken.push({ tool: "manage_local_mcp", label: "MCP local: Lectura + Proponer", status: "ok" });
+        } else if (
+          folded.includes("encend") ||
+          folded.includes("prend") ||
+          folded.includes("inici") ||
+          folded.includes("activ")
+        ) {
+          this.startLocalMcpServer();
+          replies.push(`Servidor MCP local activo en ${state.localMcpStatus.endpointUrl}.`);
+          actionsTaken.push({
+            tool: "manage_local_mcp",
+            label: `MCP local encendido (${state.localMcpStatus.endpointUrl})`,
+            status: "ok",
+          });
+        } else {
+          replies.push(
+            `El servidor MCP local está ${state.localMcpStatus.running ? "activo" : "apagado"} en ${state.localMcpStatus.endpointUrl}.`
+          );
+          actionsTaken.push({ tool: "manage_local_mcp", label: "Estado MCP local consultado", status: "info" });
+        }
+        continue;
+      }
+
+      if ((folded.includes("proyect") || folded.includes("alcanz") || folded.includes("flujo")) && folded.includes("rutin")) {
+        const days = Math.min(30, Math.max(1, Math.round(extractNumber(folded) ?? 7)));
+        const liquid = activeBalances().reduce((s, b) => s + Number.parseFloat(b.usdEquivalent), 0);
+        let projected = 0;
+        for (const r of state.routines) {
+          if (!r.enabled) continue;
+          const runs = r.frequency === "daily" ? days : r.frequency === "weekly" ? Math.floor((days - 1) / 7) + 1 : Math.round((days * 5) / 7);
+          projected += toUsd(r.sourceCurrency, Number.parseFloat(r.amount)) * runs;
+        }
+        const covered = liquid >= projected;
+        category = "simulation";
+        replies.push(
+          covered
+            ? `En los próximos ${days} días tus rutinas suman USD ${toFixed2(projected)}. Con tu saldo disponible de USD ${toFixed2(liquid)} te alcanza bien.`
+            : `En los próximos ${days} días tus rutinas suman USD ${toFixed2(projected)}, pero hoy tienes USD ${toFixed2(liquid)}.`
+        );
+        actionsTaken.push({
+          tool: "forecast_routines_cashflow",
+          label: `Proyección ${days}d: USD ${toFixed2(projected)}`,
+          status: covered ? "ok" : "blocked",
+        });
+        continue;
+      }
+
+      if (
+        (folded.includes("que rutin") || folded.includes("mis rutin") || folded.includes("listar rutin")) &&
+        !folded.includes("nueva rutin")
+      ) {
+        category = "query";
+        replies.push(
+          state.routines.length
+            ? `Estas son tus rutinas programadas:\n${state.routines
+                .map((r) => `• ${r.label} (${r.amount} ${r.sourceCurrency} → ${r.recipientLabel}, ${r.nextRunLabel})`)
+                .join("\n")}`
+            : "Todavía no tienes rutinas programadas."
+        );
+        actionsTaken.push({
+          tool: "list_routines",
+          label: `${state.routines.length} rutinas listadas`,
+          status: "info",
+        });
+        continue;
+      }
+
+      if (folded.includes("rutin") || folded.includes("pasajes")) {
+        const pause = folded.includes("paus") || folded.includes("desactiv") || folded.includes("apag");
+        const activate = !pause && (folded.includes("activ") || folded.includes("reactiv") || folded.includes("prend"));
+        const skip = folded.includes("omit");
+        const del = folded.includes("elimin") || folded.includes("borr");
+        const trigger = folded.includes("probar ahora") || folded.includes("probalo") || folded.includes("ejecuta");
+        if (pause || activate || skip || del || trigger) {
+          const target =
+            state.routines.find((r) =>
+              r.label
+                .toLowerCase()
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .split(/\s+/)
+                .some((w) => w.length >= 4 && folded.includes(w))
+            ) ?? state.routines[0];
+          if (!target) {
+            category = "routine";
+            replies.push("No encontré esa rutina.");
+            continue;
+          }
+          if (del) {
+            this.deleteRoutine(target.id);
+            category = "routine";
+            replies.push(`Rutina eliminada: ${target.label}.`);
+            actionsTaken.push({ tool: "manage_routine", label: `Rutina eliminada: ${target.label}`, status: "ok" });
+          } else if (skip) {
+            this.skipRoutineToday(target.id);
+            category = "routine";
+            replies.push(`Rutina omitida por hoy: ${target.label}.`);
+            actionsTaken.push({ tool: "manage_routine", label: `Omitida hoy: ${target.label}`, status: "ok" });
+          } else if (trigger) {
+            const tr = this.triggerRoutine(target.id, true);
+            category = tr.blocked ? "blocked" : "proposal";
+            uiEffect = { type: "highlightProposal" };
+            replies.push(`Rutina ejecutada para revisión: ${tr.notificationBody}`);
+            actionsTaken.push({
+              tool: "manage_routine",
+              label: `Rutina disparada: ${target.label}`,
+              status: tr.blocked ? "blocked" : "needsApproval",
+            });
+          } else {
+            this.toggleRoutine(target.id, activate);
+            category = "routine";
+            replies.push(`${target.label}: ${activate ? "Activada" : "Pausada"}.`);
+            actionsTaken.push({
+              tool: "manage_routine",
+              label: `${target.label}: ${activate ? "Activada" : "Pausada"}`,
+              status: "ok",
+            });
+          }
+          continue;
+        }
+      }
+
+      if (
+        (folded.startsWith("simula ") ||
+          folded.startsWith("simular ") ||
+          folded.includes("me dejarian las reglas") ||
+          folded.includes("puedo enviar")) &&
+        !folded.includes("sueldo")
+      ) {
+        const intent = parseSpanishIntent(clause);
+        const quote = createQuote(intent);
+        const evalRes = evaluatePolicy(intent, quote);
+        category = "simulation";
+        const ok = evalRes.verdict === "needsHumanApproval";
+        replies.push(
+          ok
+            ? `Simulación OK (sin mover plata): ${quote.sourceAmount} ${quote.sourceCurrency} → ${quote.targetAmount} ${quote.targetCurrency} cumple tus 11 reglas.`
+            : `Simulación frenada por tus reglas (sin mover plata): ${evalRes.blockedReason ?? "supera tus límites."}`
+        );
+        actionsTaken.push({
+          tool: "simulate_policy_check",
+          label: ok ? "Simulación: Reglas OK (sin mover plata)" : "Simulación: Frenado por reglas",
+          status: ok ? "ok" : "blocked",
+        });
+        continue;
+      }
+
+      if (folded.includes("apartado pro") || folded.includes("modo pro")) {
+        category = "navigation";
+        replies.push("Abrí el Apartado Pro con los rieles avanzados y la auditoría.");
+        uiEffect = { type: "setViewMode", mode: "pro" };
+        actionsTaken.push({ tool: "set_ui_mode", label: "Vista Apartado Pro", status: "ok" });
+        continue;
+      }
+      if (folded.includes("modo simple") || folded.includes("volver al inicio")) {
+        category = "navigation";
+        replies.push("Volví al Modo Simple sin jerga técnica.");
+        uiEffect = { type: "setViewMode", mode: "simple" };
+        actionsTaken.push({ tool: "set_ui_mode", label: "Vista Modo Simple", status: "ok" });
+        continue;
+      }
+      if (folded.includes("modo oscuro")) {
+        category = "appearance";
+        replies.push("Listo, activé el modo oscuro.");
+        uiEffect = { type: "setTheme", dark: true };
+        actionsTaken.push({ tool: "set_ui_mode", label: "Tema oscuro", status: "ok" });
+        continue;
+      }
+      if (folded.includes("modo claro")) {
+        category = "appearance";
+        replies.push("Listo, volví al modo claro.");
+        uiEffect = { type: "setTheme", dark: false };
+        actionsTaken.push({ tool: "set_ui_mode", label: "Tema claro", status: "ok" });
+        continue;
+      }
+
+      // Rule updates (limits, rails, currencies, trusted contacts)
+      const enWord =
+        (folded.includes("activ") || folded.includes("habilit") || folded.includes("permit") || folded.includes("prend")) &&
+        !folded.includes("desactiv") &&
+        !folded.includes("deshabilit");
+      const disWord =
+        folded.includes("desactiv") || folded.includes("deshabilit") || folded.includes("apag") || folded.includes("prohib");
+
+      if ((enWord || disWord) && folded.includes("pix") && !folded.includes("paga")) {
+        const next = enWord
+          ? Array.from(new Set([...state.rules.allowedRails, "pix" as PaymentRail]))
+          : state.rules.allowedRails.filter((r) => r !== "pix");
+        this.updateRules({ allowedRails: next });
+        category = "rule";
+        replies.push(`${enWord ? "Habilité" : "Desactivé"} Retiro por Pix (Brasil).`);
+        actionsTaken.push({
+          tool: "toggle_rail_or_currency",
+          label: `Retiro por Pix (Brasil): ${enWord ? "Activado" : "Desactivado"}`,
+          status: "ok",
+        });
+        continue;
+      }
+      if ((enWord || disWord) && (folded.includes("cripto") || folded.includes("crypto")) && !folded.includes("envia")) {
+        const next = enWord
+          ? Array.from(new Set([...state.rules.allowedRails, "crypto" as PaymentRail]))
+          : state.rules.allowedRails.filter((r) => r !== "crypto");
+        this.updateRules({ allowedRails: next });
+        category = "rule";
+        replies.push(`${enWord ? "Habilité" : "Desactivé"} Red Cripto on-chain.`);
+        actionsTaken.push({
+          tool: "toggle_rail_or_currency",
+          label: `Red Cripto on-chain: ${enWord ? "Activado" : "Desactivado"}`,
+          status: "ok",
+        });
+        continue;
+      }
+      if ((folded.includes("tope") || folded.includes("limite por operacion")) && extractNumber(folded) !== null) {
+        const v = extractNumber(folded)!;
+        this.updateRules({ perTxLimitUsd: toFixed2(v) });
+        category = "rule";
+        replies.push(`Listo, actualicé tu tope por operación a ${Math.round(v)} dólares.`);
+        actionsTaken.push({
+          tool: "update_spending_rules",
+          label: `Tope op: USD ${Math.round(v)}`,
+          status: "ok",
+        });
+        continue;
+      }
+      if ((folded.includes("diario") || folded.includes("presupuesto")) && extractNumber(folded) !== null) {
+        const v = extractNumber(folded)!;
+        this.updateRules({ dailyLimitUsd: toFixed2(v) });
+        category = "rule";
+        replies.push(`Actualicé tu presupuesto diario a ${Math.round(v)} dólares.`);
+        actionsTaken.push({
+          tool: "update_spending_rules",
+          label: `Tope diario: USD ${Math.round(v)}`,
+          status: "ok",
+        });
+        continue;
+      }
+
+      if (folded.includes("sueldo") || folded.includes("cobre")) {
+        this.simulateIncomeDeposit();
+        category = "income";
+        uiEffect = { type: "highlightProposal" };
+        replies.push("Ingresaron 250.000 pesos en tu CVU y preparamos tu ahorro automático.");
+        actionsTaken.push({ tool: "simulate_salary_deposit", label: "Cobro simulado (+$250.000 ARS)", status: "needsApproval" });
+        continue;
+      }
+      if (folded.includes("descart")) {
+        if (state.activeProposal) this.rejectProposal(state.activeProposal.id);
+        category = "proposal";
+        replies.push("Operación descartada. No se movió plata.");
+        actionsTaken.push({ tool: "manage_proposal", label: "Propuesta descartada", status: "ok" });
+        continue;
+      }
+      if (folded.includes("aprob") || folded.includes("confirm")) {
+        category = "security";
+        if (state.activeProposal?.status === "awaitingHumanApproval") {
+          replies.push("Abrí la confirmación en Belo. Ingresa manualmente el código de 6 dígitos.");
+          uiEffect = { type: "openApprovalDialog" };
+          actionsTaken.push({ tool: "manage_proposal", label: "Ventana código Belo abierta", status: "needsApproval" });
+        } else {
+          replies.push("No hay ninguna operación pendiente para aprobar.");
+        }
+        continue;
+      }
+      if (
+        folded.includes("cotizacion") ||
+        folded.includes("tipo de cambio") ||
+        folded.includes("cuanto esta el dolar") ||
+        folded.includes("a cuanto esta el dolar") ||
+        folded.includes("cuanto esta el real") ||
+        folded.includes("cuanto esta el bitcoin")
+      ) {
+        if (!state.liveRates) this.fetchBeloLiveRates();
+        category = "query";
+        replies.push(
+          state.liveRates
+            ? formatMarketRatesSpanishSandbox(state.liveRates)
+            : "Todavía no hay cotizaciones cargadas."
+        );
+        actionsTaken.push({ tool: "get_live_market_rates", label: "Cotizaciones consultadas", status: "info" });
+        continue;
+      }
+      if (folded.includes("cuanta plata") || folded.includes("cuanto tengo") || folded.includes("mi saldo")) {
+        const snap = buildSnapshot();
+        category = "query";
+        replies.push(`Tu patrimonio total es de USD ${snap.totalUsdDisplay}.`);
+        actionsTaken.push({ tool: "get_account_overview", label: "Saldos consultados", status: "info" });
+        continue;
+      }
+      if (folded.includes("contacto") && (folded.includes("confianza") || folded.includes("agenda"))) {
+        category = "query";
+        const trusted = state.contacts.filter((c) => c.trusted).map((c) => `${c.name} (${c.handle})`);
+        replies.push(`Tus contactos de confianza verificados son: ${trusted.join(", ")}.`);
+        actionsTaken.push({ tool: "search_trusted_contacts", label: `${trusted.length} contactos`, status: "info" });
+        continue;
+      }
+
+      if (
+        (folded.includes("todos los dias") ||
+          folded.includes("lunes a viernes") ||
+          folded.includes("cada semana") ||
+          folded.includes("semanal") ||
+          folded.includes("programar") ||
+          folded.includes("programa") ||
+          folded.includes("rutina")) &&
+        (folded.includes("pasa") ||
+          folded.includes("envia") ||
+          folded.includes("manda") ||
+          folded.includes("guard") ||
+          folded.includes("pasaje") ||
+          folded.includes("alcanc"))
+      ) {
+        const intent = parseSpanishIntent(clause);
+        const freq: RoutineFrequency = folded.includes("lunes a viernes")
+          ? "weekdays"
+          : folded.includes("semana")
+            ? "weekly"
+            : "daily";
+        const label = folded.includes("pasaje")
+          ? "Pasajes de la U"
+          : folded.includes("alcanc") || folded.includes("ahorr")
+            ? "Ahorro programado"
+            : "Pago programado";
+        this.createRoutine({
+          label,
+          kind: intent.kind,
+          sourceCurrency: intent.sourceCurrency,
+          targetCurrency: intent.targetCurrency,
+          amount: intent.sourceAmount,
+          recipientLabel: intent.recipientLabel,
+          piggyBankId: intent.piggyBankId,
+          frequency: freq,
+          timeHhmm: "07:00",
+        });
+        category = "routine";
+        replies.push(
+          `Programé «${label}» (${intent.sourceAmount} ${intent.sourceCurrency} · ${frequencyShortLabel(freq)} 07:00 hs).`
+        );
+        uiEffect = { type: "setViewMode", mode: "simple" };
+        actionsTaken.push({ tool: "manage_routine", label: `Rutina creada: ${label}`, status: "ok" });
+        continue;
+      }
+
+      const hasFinancialCue =
+        folded.includes("pasa") ||
+        folded.includes("cambia") ||
+        folded.includes("convert") ||
         folded.includes("envia") ||
         folded.includes("manda") ||
+        folded.includes("transfer") ||
+        folded.includes("paga") ||
         folded.includes("guard") ||
-        folded.includes("pasaje") ||
-        folded.includes("alcanc"))
-    ) {
-      const intent = parseSpanishIntent(trimmed);
-      const freq: RoutineFrequency = folded.includes("lunes a viernes")
-        ? "weekdays"
-        : folded.includes("semana")
-          ? "weekly"
-          : "daily";
-      const label = folded.includes("pasaje")
-        ? "Pasajes de la U"
-        : folded.includes("alcanc") || folded.includes("ahorr")
-          ? "Ahorro programado"
-          : "Pago programado";
-      this.createRoutine({
-        label,
-        kind: intent.kind,
-        sourceCurrency: intent.sourceCurrency,
-        targetCurrency: intent.targetCurrency,
-        amount: intent.sourceAmount,
-        recipientLabel: intent.recipientLabel,
-        piggyBankId: intent.piggyBankId,
-        frequency: freq,
-        timeHhmm: "07:00",
-      });
-      category = "routine";
-      replyText = `Programé «${label}» (${intent.sourceAmount} ${intent.sourceCurrency} · ${frequencyShortLabel(freq)} 07:00 hs).`;
-      uiEffect = { type: "setViewMode", mode: "simple" };
-    } else {
-      const next = this.proposeAction(trimmed);
+        folded.includes("separa") ||
+        folded.includes("aparta") ||
+        folded.includes("pesos") ||
+        folded.includes("ars") ||
+        folded.includes("dolar") ||
+        folded.includes("usd") ||
+        folded.includes("real") ||
+        folded.includes("brl") ||
+        folded.includes("pix") ||
+        folded.includes("cripto") ||
+        folded.includes("alcanc") ||
+        folded.includes("@") ||
+        folded.includes("cvu");
+
+      if (!hasFinancialCue) {
+        category = "help";
+        replies.push(
+          "Puedo ayudarte con todo en Modo Simple bajo las 11 reglas de Rust: mover o cambiar plata, simular reglas sin mover fondos, crear o pausar rutinas, proyectar tus próximos 7 días, ajustar topes/rieles o abrir Apartado Pro."
+        );
+        continue;
+      }
+
+      const next = this.proposeAction(clause);
       uiEffect = { type: "highlightProposal" };
       if (next.activeProposal?.status === "blockedByPolicy") {
         category = "blocked";
-        replyText = `Frenamos esa operación: ${next.activeProposal.blockedReason ?? "supera tus límites."}`;
+        replies.push(
+          `Frenamos esa operación: ${next.activeProposal.blockedReason ?? "supera tus límites."}`
+        );
+        actionsTaken.push({
+          tool: "propose_money_movement",
+          label: "Frenado por escudo en Rust",
+          status: "blocked",
+        });
       } else {
         category = "proposal";
-        replyText = `Preparé «${next.activeProposal?.plainTitle ?? trimmed}». Revísala antes de aprobar en Belo.`;
+        replies.push(
+          `Preparé «${next.activeProposal?.plainTitle ?? clause}». Revísala antes de aprobar en Belo.`
+        );
+        actionsTaken.push({
+          tool: "propose_money_movement",
+          label: "Propuesta preparada (espera OTP)",
+          status: "needsApproval",
+        });
       }
     }
 
     return {
-      transcript: trimmed,
+      replyText: replies.join("\n"),
       category,
-      replyText,
+      engineUsed: "rustDeterministic",
+      providerLabel: state.assistantLlm.providerLabel,
+      actionsTaken,
       uiEffect,
       snapshot: buildSnapshot(),
+    };
+  },
+
+  executeVoiceCommand(transcript: string): VoiceExecutionResult {
+    const turn = this.assistantChat(transcript, []);
+    return {
+      transcript: transcript.trim(),
+      category: turn.category,
+      replyText: turn.replyText,
+      uiEffect: turn.uiEffect,
+      snapshot: turn.snapshot,
     };
   },
 };

@@ -36,7 +36,12 @@ Construir **belo Copilot**, un banco agéntico de escritorio para Windows (con n
 - Tokens OAuth y estado sensible aislados exclusivamente en el backend Rust.
 - CSP estricta en `tauri.conf.json`.
 
-## 5. Requisitos de Calidad Visual y UX
+5. **Asistente IA Híbrido Unificado en Modo Simple (Fase 14):**
+   - Evoluciona el bloque de comando de Modo Simple hacia un hilo conversacional unificado (texto y voz en el mismo canal) manteniendo intacto el sistema visual (`.surface-sheet`, `.surface-well`, Modo Claro/Oscuro).
+   - **Motor Híbrido sin bloqueo:** Soporta LLM opcional (Gemini nativo o proveedores compatibles con OpenAI como OpenAI/Groq/OpenRouter/Ollama vía *tool calling* ejecutado exclusivamente en Rust, con API key protegida y redactada) y garantiza operación completa **100% offline/determinística en Rust** cuando no hay clave externa o la red falla.
+   - **Control total bajo las 11 reglas de Rust:** Puede proponer movimientos, simular reglas *dry-run*, cotizar tasas reales, gestionar rutinas (crear, pausar/activar, omitir hoy, ejecutar ahora, eliminar y proyectar flujo de caja), ajustar topes/porcentajes/contactos de confianza/rieles/monedas/congelamiento, navegar vistas/temas, sincronizar Belo MCP y controlar el servidor MCP local, **sin poder jamás auto-aprobar operaciones OTP ni desactivar `alwaysRequireApproval`**.
+
+## 6. Requisitos de Calidad Visual y UX
 - Construido con `ui-styling` (Tailwind CSS v4 + shadcn/ui sobre Radix UI) y `ui-ux-pro-max`.
 - Paleta inspirada en la identidad de Belo (Violeta eléctrico + alto contraste en modo claro y modo oscuro) con tipografía `IBM Plex Sans` y `IBM Plex Mono` (`tabular-nums` para cifras monetarias).
 - Iconografía exclusivamente con SVG (`lucide-react`), prohibidos los emojis como iconos de UI.

@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AssistantHistoryMessage,
+  AssistantLlmConfigView,
+  AssistantTurnResult,
   ConnectionMode,
   CreateRoutineRequest,
   DashboardSnapshot,
@@ -8,6 +11,7 @@ import type {
   OAuthStatus,
   RoutineTriggerResult,
   RuleUpdateRequest,
+  SaveAssistantLlmConfigRequest,
   StructuredActionRequest,
   VoiceExecutionResult,
   VoiceSpeechResult,
@@ -263,5 +267,31 @@ export const beloBridge = {
       return invoke<VoiceSpeechResult>("synthesize_voice_reply", { text });
     }
     return sandboxEngine.synthesizeVoiceReply(text);
+  },
+
+  async assistantChat(
+    message: string,
+    history: AssistantHistoryMessage[]
+  ): Promise<AssistantTurnResult> {
+    if (isTauriRuntime()) {
+      return invoke<AssistantTurnResult>("assistant_chat", { message, history });
+    }
+    return sandboxEngine.assistantChat(message, history);
+  },
+
+  async getAssistantLlmConfig(): Promise<AssistantLlmConfigView> {
+    if (isTauriRuntime()) {
+      return invoke<AssistantLlmConfigView>("get_assistant_llm_config");
+    }
+    return sandboxEngine.getAssistantLlmConfig();
+  },
+
+  async saveAssistantLlmConfig(
+    req: SaveAssistantLlmConfigRequest
+  ): Promise<DashboardSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke<DashboardSnapshot>("save_assistant_llm_config", { req });
+    }
+    return sandboxEngine.saveAssistantLlmConfig(req);
   },
 };

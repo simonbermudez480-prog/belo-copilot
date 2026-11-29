@@ -1,5 +1,7 @@
 use crate::agent::{extract_number_from_text, extract_percent_from_text, normalize_spoken_spanish};
-use crate::domain::{ConnectionMode, DashboardSnapshot, PaymentRail, RoutineFrequency};
+use crate::domain::{
+    ConnectionMode, DashboardSnapshot, PaymentRail, RoutineFrequency, VoiceUiEffect,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{
     multipart::{Form, Part},
@@ -43,19 +45,6 @@ pub struct VoiceSpeechResult {
     pub audio_base64: String,
     pub mime_type: String,
     pub latency_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum VoiceUiEffect {
-    None,
-    SetViewMode { mode: String },
-    SetTheme { dark: bool },
-    ToggleTheme,
-    OpenConnectDialog,
-    OpenApprovalDialog,
-    CloseDialogs,
-    HighlightProposal,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -334,8 +323,11 @@ pub fn sanitize_mime_and_filename(mime: &str) -> Result<(&'static str, &'static 
     }
 }
 
-fn load_sol_api_key_from_env() -> Option<String> {
-    if let Ok(val) = std::env::var("SOL_API_KEY") {
+pub(crate) fn load_env_key_from_process_or_dotenv(
+    target_key: &str,
+    compile_time_opt: Option<&'static str>,
+) -> Option<String> {
+    if let Ok(val) = std::env::var(target_key) {
         let trimmed = val.trim();
         if !trimmed.is_empty() {
             return Some(trimmed.to_string());
@@ -351,13 +343,13 @@ fn load_sol_api_key_from_env() -> Option<String> {
 
     for path in candidates {
         if let Ok(contents) = std::fs::read_to_string(&path) {
-            if let Some(found) = parse_env_key(&contents, "SOL_API_KEY") {
+            if let Some(found) = parse_env_key(&contents, target_key) {
                 return Some(found);
             }
         }
     }
 
-    option_env!("BELO_MOBILE_SOL_API_KEY").and_then(|val| {
+    compile_time_opt.and_then(|val| {
         let trimmed = val.trim();
         if trimmed.is_empty() {
             None
@@ -365,6 +357,10 @@ fn load_sol_api_key_from_env() -> Option<String> {
             Some(trimmed.to_string())
         }
     })
+}
+
+fn load_sol_api_key_from_env() -> Option<String> {
+    load_env_key_from_process_or_dotenv("SOL_API_KEY", option_env!("BELO_MOBILE_SOL_API_KEY"))
 }
 
 fn parse_env_key(contents: &str, target_key: &str) -> Option<String> {
@@ -900,7 +896,7 @@ fn strip_edge_punctuation(s: &str) -> &str {
     s.trim_matches(|c: char| !c.is_alphanumeric())
 }
 
-fn fold_accents(s: &str) -> String {
+pub(crate) fn fold_accents(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             'á' | 'à' | 'ä' | 'â' => 'a',

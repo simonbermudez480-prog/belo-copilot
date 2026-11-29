@@ -4,6 +4,7 @@ import { SidebarRail, type AppViewMode } from "@/components/SidebarRail";
 import { SimpleView } from "@/components/SimpleView";
 import { ProView } from "@/components/ProView";
 import { ApprovalDialog } from "@/components/ApprovalDialog";
+import type { AssistantChatEntry } from "@/components/AssistantCopilotCard";
 import { BeloConnectDialog } from "@/components/BeloConnectDialog";
 import {
   MoveMoneyDialog,
@@ -17,15 +18,18 @@ import {
 import { beloBridge, isTauriRuntime } from "@/lib/bridge";
 import { dispatchRoutineNotification } from "@/lib/notifications";
 import type {
+  AssistantHistoryMessage,
   ConnectionMode,
   CreateRoutineRequest,
   DashboardSnapshot,
   LocalMcpCredentials,
   LocalMcpScope,
   RuleUpdateRequest,
+  SaveAssistantLlmConfigRequest,
   StructuredActionRequest,
   VoiceExecutionResult,
   VoiceStatus,
+  VoiceUiEffect,
 } from "@/types/belo";
 
 export function App() {
@@ -51,6 +55,9 @@ export function App() {
   const [voiceFeedback, setVoiceFeedback] = useState<VoiceFeedbackState | null>(
     null
   );
+  const [assistantMessages, setAssistantMessages] = useState<
+    AssistantChatEntry[]
+  >([]);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
@@ -353,14 +360,132 @@ export function App() {
     }
   };
 
-  const handlePropose = async (prompt: string) => {
-    stopSpeaking();
-    setBannerSuccess(null);
-    const next = await runAction(() => beloBridge.proposeAction(prompt));
-    if (next?.activeProposal?.status === "awaitingHumanApproval") {
-      setApprovalError(null);
+  const applyUiEffect = useCallback((effect: VoiceUiEffect) => {
+    switch (effect.type) {
+      case "setViewMode":
+        setViewMode(effect.mode);
+        break;
+      case "setTheme":
+        setDark(effect.dark);
+        document.documentElement.classList.toggle("dark", effect.dark);
+        break;
+      case "toggleTheme":
+        setDark((prev) => {
+          const next = !prev;
+          document.documentElement.classList.toggle("dark", next);
+          return next;
+        });
+        break;
+      case "openConnectDialog":
+        setConnectError(null);
+        setConnectOpen(true);
+        break;
+      case "openApprovalDialog":
+        setApprovalError(null);
+        setApprovalOpen(true);
+        break;
+      case "openRoutineDialog":
+        setRoutineError(null);
+        setRoutineOpen(true);
+        break;
+      case "openMoveMoneyDialog": {
+        setMoveError(null);
+        const tab = effect.tab;
+        if (tab === "convert" || tab === "send" || tab === "pix" || tab === "piggy") {
+          setMoveTab(tab);
+        }
+        setMoveOpen(true);
+        break;
+      }
+      case "closeDialogs":
+        setApprovalOpen(false);
+        setConnectOpen(false);
+        setMoveOpen(false);
+        setRoutineOpen(false);
+        break;
+      case "highlightProposal":
+        setViewMode("simple");
+        break;
+      case "none":
+        break;
     }
-  };
+  }, []);
+
+  const handleSendAssistantMessage = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      stopSpeaking();
+      setBusy(true);
+      setBannerError(null);
+      setBannerSuccess(null);
+
+      const userId = `msg-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const historyPayload: AssistantHistoryMessage[] = assistantMessages
+        .slice(-8)
+        .map((m) => ({ role: m.role, text: m.text }));
+
+      setAssistantMessages((prev) => [
+        ...prev,
+        { id: userId, role: "user", text: trimmed },
+      ]);
+
+      try {
+        const turn = await beloBridge.assistantChat(trimmed, historyPayload);
+        setSnapshot(turn.snapshot);
+        applyUiEffect(turn.uiEffect);
+        if (turn.snapshot.activeProposal?.status === "awaitingHumanApproval") {
+          setApprovalError(null);
+        }
+        const assistantId = `msg-a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        setAssistantMessages((prev) => [
+          ...prev,
+          {
+            id: assistantId,
+            role: "assistant",
+            text: turn.replyText,
+            engineLabel: turn.providerLabel,
+            actionsTaken: turn.actionsTaken,
+            isError:
+              turn.category === "blocked" || turn.category === "security",
+          },
+        ]);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setBannerError(msg);
+        setAssistantMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-err-${Date.now()}`,
+            role: "assistant",
+            text: msg,
+            engineLabel: "Error del asistente",
+            isError: true,
+          },
+        ]);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [applyUiEffect, assistantMessages, stopSpeaking]
+  );
+
+  const handleClearAssistantChat = useCallback(() => {
+    setAssistantMessages([]);
+  }, []);
+
+  const handleSaveAssistantLlmConfig = useCallback(
+    async (req: SaveAssistantLlmConfigRequest) => {
+      const next = await beloBridge.saveAssistantLlmConfig(req);
+      setSnapshot(next);
+      setBannerSuccess(
+        next.assistantLlm.configured
+          ? `Asistente conectado a ${next.assistantLlm.providerLabel}. Las 11 reglas en Rust siguen activas.`
+          : "Asistente configurado en Motor Rust offline (11 reglas)."
+      );
+    },
+    []
+  );
 
   const handleOpenMoveMoney = (tab: MoveMoneyTab) => {
     stopSpeaking();
@@ -660,43 +785,7 @@ export function App() {
       setBannerError(null);
       setBannerSuccess(null);
 
-      switch (result.uiEffect.type) {
-        case "setViewMode":
-          setViewMode(result.uiEffect.mode);
-          break;
-        case "setTheme":
-          setDark(result.uiEffect.dark);
-          document.documentElement.classList.toggle(
-            "dark",
-            result.uiEffect.dark
-          );
-          break;
-        case "toggleTheme":
-          setDark((prev) => {
-            const next = !prev;
-            document.documentElement.classList.toggle("dark", next);
-            return next;
-          });
-          break;
-        case "openConnectDialog":
-          setConnectError(null);
-          setConnectOpen(true);
-          break;
-        case "openApprovalDialog":
-          setApprovalError(null);
-          setApprovalOpen(true);
-          break;
-        case "closeDialogs":
-          setApprovalOpen(false);
-          setConnectOpen(false);
-          setMoveOpen(false);
-          break;
-        case "highlightProposal":
-          setViewMode("simple");
-          break;
-        case "none":
-          break;
-      }
+      applyUiEffect(result.uiEffect);
 
       setVoiceFeedback({
         transcript: result.transcript,
@@ -705,9 +794,29 @@ export function App() {
         isError: result.category === "blocked" || result.category === "security",
       });
 
+      const stamp = Date.now();
+      setAssistantMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-vu-${stamp}`,
+          role: "user",
+          text: result.transcript,
+          viaVoice: true,
+        },
+        {
+          id: `msg-va-${stamp}`,
+          role: "assistant",
+          text: result.replyText,
+          viaVoice: true,
+          engineLabel: "Voz + Motor Rust",
+          isError:
+            result.category === "blocked" || result.category === "security",
+        },
+      ]);
+
       void playVoiceReply(result.replyText);
     },
-    [playVoiceReply]
+    [applyUiEffect, playVoiceReply]
   );
 
   const handleTranscribeAndExecute = useCallback(
@@ -812,7 +921,12 @@ export function App() {
               snapshot={snapshot}
               busy={busy}
               ratesLoading={ratesLoading}
-              onPropose={handlePropose}
+              assistantMessages={assistantMessages}
+              onSendAssistantMessage={(msg) => {
+                void handleSendAssistantMessage(msg);
+              }}
+              onClearAssistantChat={handleClearAssistantChat}
+              onSaveAssistantLlmConfig={handleSaveAssistantLlmConfig}
               onOpenMoveMoney={handleOpenMoveMoney}
               onOpenRoutineDialog={() => {
                 stopSpeaking();

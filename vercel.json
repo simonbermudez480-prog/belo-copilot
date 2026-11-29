@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build && node -e \"import('node:fs').then(m=>{try{m.unlinkSync('dist/api/capabilities.json')}catch{}})\"",
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/api/capabilities.json", "destination": "/api/capabilities" }
+  ]
+}
